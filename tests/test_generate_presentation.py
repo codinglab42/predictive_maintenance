@@ -47,6 +47,35 @@ class PresentationTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "five inference measurements"):
             presentation.load_core_benchmarks(self.fit, self.inference)
 
+    def test_metrics_loader_accepts_previous_three_model_results(self):
+        model = {
+            "precision": 0.8,
+            "recall": 0.7,
+            "f1_score": 0.75,
+            "threshold": 0.5,
+            "training_seconds": 1.0,
+            "inference_seconds": 0.1,
+        }
+        metrics_path = self.root / "ims_metrics.json"
+        metrics_path.write_text(
+            json.dumps(
+                {
+                    "models": {
+                        name: model for name in presentation.LEGACY_MODEL_ORDER
+                    },
+                    "active_model": "gru_cpp",
+                    "test_samples": 3880,
+                    "full_test_samples": 3936,
+                    "gru_network": {"time_steps": 15},
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        loaded = presentation.load_metrics(metrics_path)
+
+        self.assertNotIn("decision_tree_cpp", loaded["models"])
+
     def test_slide_structure_and_footer(self):
         model = {"precision": 0.8, "recall": 0.7, "f1_score": 0.75, "threshold": 0.5,
                  "training_seconds": 1.0, "inference_seconds": 0.1,
@@ -83,6 +112,13 @@ class PresentationTests(unittest.TestCase):
             presentation.APPLICATION_TITLE, "Maurizio Penna  •  Deda Speed  •  26/11/2026", "04 / 10"
         })
         self.assertTrue(any(shape.has_table and len(shape.table.rows) == 7 for shape in deck.slides[2].shapes))
+        app_benchmark = next(
+            shape.table for shape in deck.slides[6].shapes if shape.has_table
+        )
+        self.assertIn(
+            "Random Forest C++",
+            [app_benchmark.cell(row, 0).text for row in range(1, len(app_benchmark.rows))],
+        )
 
     def test_screenshot_is_centered_and_preserves_aspect_ratio(self):
         for width, height in ((1200, 300), (300, 1200)):

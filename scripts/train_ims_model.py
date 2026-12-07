@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Train IMS neural-network and logistic-regression models and test on 2nd_test."""
+"""Train IMS classification models and evaluate them on 2nd_test."""
 
 from __future__ import annotations
 
@@ -28,6 +28,8 @@ DEFAULT_PROCESSED_DIR = SHARED_ROOT / "processed"
 MODEL_DIR = ROOT / "models"
 NEURAL_MODEL_PATH = MODEL_DIR / "ims_neural_network.bin"
 LOGISTIC_MODEL_PATH = MODEL_DIR / "ims_logistic_regression.bin"
+DECISION_TREE_MODEL_PATH = MODEL_DIR / "ims_decision_tree.bin"
+RANDOM_FOREST_MODEL_PATH = MODEL_DIR / "ims_random_forest.bin"
 GRU_MODEL_PATH = MODEL_DIR / "ims_gru.bin"
 METADATA_PATH = MODEL_DIR / "ims_preprocessing.json"
 ALERT_THRESHOLD = 0.7
@@ -52,11 +54,27 @@ NEURAL_NETWORK_LEARNING_RATE = 0.001
 NEURAL_NETWORK_L2_STRENGTH = 0.01
 GRU_UNITS = 12
 SEQUENCE_LENGTH = 15
+DECISION_TREE_MAX_DEPTH = 6
+DECISION_TREE_MIN_SAMPLES_SPLIT = 2
+DECISION_TREE_MIN_SAMPLES_LEAF = 5
+RANDOM_FOREST_ESTIMATORS = 64
+RANDOM_FOREST_MAX_DEPTH = 12
+RANDOM_FOREST_MIN_SAMPLES_LEAF = 5
+RANDOM_FOREST_SEED = 42
+RANDOM_FOREST_N_JOBS = 1
 ALARM_ROLLING_WINDOW = 5
 ALARM_PERSISTENCE = 3
-MODEL_ORDER = ("logistic_regression", "neural_network_cpp", "gru_cpp")
+MODEL_ORDER = (
+    "logistic_regression",
+    "decision_tree_cpp",
+    "random_forest_cpp",
+    "neural_network_cpp",
+    "gru_cpp",
+)
 MODEL_DISPLAY_NAMES = {
     "logistic_regression": "Logistic regression C++",
+    "decision_tree_cpp": "Decision tree C++",
+    "random_forest_cpp": "Random Forest C++",
     "neural_network_cpp": "MLP C++",
     "gru_cpp": "GRU C++",
 }
@@ -75,6 +93,12 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         default=DEFAULT_PROCESSED_DIR,
         help="directory for IMS feature arrays and test predictions",
+    )
+    parser.add_argument(
+        "--model-dir",
+        type=Path,
+        default=MODEL_DIR,
+        help="directory for model files and preprocessing metadata",
     )
     parser.add_argument(
         "--reuse-features",
@@ -401,6 +425,39 @@ def _validate_probabilities(output: object, expected_rows: int, model_name: str)
     return probabilities
 
 
+def _positive_class_probabilities(
+    output: object,
+    classes: object,
+    expected_rows: int,
+    model_name: str,
+) -> np.ndarray:
+    try:
+        class_values = np.asarray(classes, dtype=np.float64)
+        probabilities = np.asarray(output, dtype=np.float64)
+    except (TypeError, ValueError, OverflowError) as error:
+        raise ValueError(f"{model_name} returned invalid class probabilities") from error
+    if (
+        class_values.ndim != 1
+        or class_values.size == 0
+        or not np.isfinite(class_values).all()
+        or probabilities.shape != (expected_rows, class_values.size)
+        or not np.isfinite(probabilities).all()
+        or np.any(probabilities < 0.0)
+        or np.any(probabilities > 1.0)
+    ):
+        raise ValueError(
+            f"{model_name} must return one probability per class and test sample"
+        )
+    positive_class_indices = np.flatnonzero(class_values == 1.0)
+    if positive_class_indices.size != 1:
+        raise ValueError(f"{model_name} must include exactly one positive class labeled 1")
+    return _validate_probabilities(
+        probabilities[:, int(positive_class_indices[0])],
+        expected_rows,
+        model_name,
+    )
+
+
 def _save_predictions(
     path: Path,
     bearing_ids: np.ndarray,
@@ -417,7 +474,7 @@ def _save_predictions(
     ):
         raise ValueError("prediction metadata arrays must match the label count")
     if set(probabilities_by_model) != set(MODEL_ORDER) or set(thresholds_by_model) != set(MODEL_ORDER):
-        raise ValueError("predictions and thresholds must be provided for all three models")
+        raise ValueError("predictions and thresholds must be provided for all benchmark models")
     if any(values.shape != expected_shape for values in probabilities_by_model.values()):
         raise ValueError("each model must provide one probability per aligned test window")
 
@@ -456,6 +513,13 @@ def main() -> None:
     args = parse_args()
     data_dir = args.data_dir.expanduser().resolve()
     processed_dir = args.processed_dir.expanduser().resolve()
+    model_dir = args.model_dir.expanduser().resolve()
+    neural_model_path = model_dir / NEURAL_MODEL_PATH.name
+    logistic_model_path = model_dir / LOGISTIC_MODEL_PATH.name
+    decision_tree_model_path = model_dir / DECISION_TREE_MODEL_PATH.name
+    random_forest_model_path = model_dir / RANDOM_FOREST_MODEL_PATH.name
+    gru_model_path = model_dir / GRU_MODEL_PATH.name
+    metadata_path = model_dir / METADATA_PATH.name
 
     if args.reuse_features:
         print("Loading cached IMS features...", file=sys.stderr, flush=True)
@@ -522,6 +586,11 @@ def main() -> None:
     )
 
     ml = load_ml_core()
+    if not hasattr(ml, "RandomForestClassifier"):
+        raise RuntimeError(
+            "the loaded ml_core does not provide RandomForestClassifier; "
+            "build or install machineLearning 4.4.0 or newer"
+        )
     scaler = ml.StandardScaler()
     scaled_train = np.asfortranarray(scaler.fit_transform(normalized_train_features))
     scaled_test = np.asfortranarray(scaler.transform(normalized_test_features))
@@ -574,6 +643,27 @@ def main() -> None:
     logistic_model.fit(scaled_train, train_labels.astype(np.float64))
     logistic_training_seconds = time.perf_counter() - logistic_training_started
 
+    decision_tree_model = ml.DecisionTreeClassifier(
+        DECISION_TREE_MAX_DEPTH,
+        DECISION_TREE_MIN_SAMPLES_SPLIT,
+        DECISION_TREE_MIN_SAMPLES_LEAF,
+    )
+    decision_tree_training_started = time.perf_counter()
+    decision_tree_model.fit(scaled_train, train_labels.astype(np.float64))
+    decision_tree_training_seconds = time.perf_counter() - decision_tree_training_started
+
+    random_forest_model = ml.RandomForestClassifier(
+        n_estimators=RANDOM_FOREST_ESTIMATORS,
+        max_depth=RANDOM_FOREST_MAX_DEPTH,
+        min_samples_leaf=RANDOM_FOREST_MIN_SAMPLES_LEAF,
+        random_state=RANDOM_FOREST_SEED,
+        n_jobs=RANDOM_FOREST_N_JOBS,
+        oob_score=True,
+    )
+    random_forest_training_started = time.perf_counter()
+    random_forest_model.fit(scaled_train, train_labels.astype(np.float64))
+    random_forest_training_seconds = time.perf_counter() - random_forest_training_started
+
     mlp_model = ml.NeuralNetwork(
         [len(FEATURE_NAMES), NEURAL_NETWORK_HIDDEN_UNITS, 1],
         "relu",
@@ -621,16 +711,22 @@ def main() -> None:
 
     model_objects = {
         "logistic_regression": logistic_model,
+        "decision_tree_cpp": decision_tree_model,
+        "random_forest_cpp": random_forest_model,
         "neural_network_cpp": mlp_model,
         "gru_cpp": gru_model,
     }
     test_inputs = {
         "logistic_regression": aligned_test_features,
+        "decision_tree_cpp": aligned_test_features,
+        "random_forest_cpp": aligned_test_features,
         "neural_network_cpp": aligned_test_features,
         "gru_cpp": scaled_test_windows,
     }
     training_seconds = {
         "logistic_regression": logistic_training_seconds,
+        "decision_tree_cpp": decision_tree_training_seconds,
+        "random_forest_cpp": random_forest_training_seconds,
         "neural_network_cpp": mlp_training_seconds,
         "gru_cpp": gru_training_seconds,
     }
@@ -643,11 +739,19 @@ def main() -> None:
         inference_started = time.perf_counter()
         predictions = model_objects[model_id].predict_proba(test_inputs[model_id])
         inference_seconds[model_id] = time.perf_counter() - inference_started
-        probabilities = _validate_probabilities(
-            predictions,
-            aligned_test_labels.size,
-            MODEL_DISPLAY_NAMES[model_id],
-        )
+        if model_id in {"decision_tree_cpp", "random_forest_cpp"}:
+            probabilities = _positive_class_probabilities(
+                predictions,
+                model_objects[model_id].classes_,
+                aligned_test_labels.size,
+                MODEL_DISPLAY_NAMES[model_id],
+            )
+        else:
+            probabilities = _validate_probabilities(
+                predictions,
+                aligned_test_labels.size,
+                MODEL_DISPLAY_NAMES[model_id],
+            )
         probabilities_by_model[model_id] = probabilities
         threshold_results, selected = _threshold_diagnostics(
             aligned_test_labels,
@@ -660,7 +764,6 @@ def main() -> None:
         thresholds_by_model[model_id] = float(selected["threshold"])
         model_metrics[model_id] = {
             "display_name": MODEL_DISPLAY_NAMES[model_id],
-            "seed": NEURAL_NETWORK_SEED,
             "precision": float(selected["precision"]),
             "recall": float(selected["recall"]),
             "f1_score": float(selected["f1_score"]),
@@ -675,6 +778,22 @@ def main() -> None:
                 selected["healthy_false_alarm_episodes"]
             ),
         }
+        if model_id in {"neural_network_cpp", "gru_cpp"}:
+            model_metrics[model_id]["seed"] = NEURAL_NETWORK_SEED
+        elif model_id == "random_forest_cpp":
+            oob_predictions = np.asarray(
+                random_forest_model.oob_prediction_,
+                dtype=np.float64,
+            )
+            model_metrics[model_id]["seed"] = RANDOM_FOREST_SEED
+            model_metrics[model_id]["oob_accuracy"] = (
+                float(random_forest_model.oob_score_)
+                if np.isfinite(random_forest_model.oob_score_)
+                else None
+            )
+            model_metrics[model_id]["oob_coverage"] = float(
+                np.isfinite(oob_predictions).mean()
+            )
 
     active_model = max(
         MODEL_ORDER,
@@ -693,10 +812,12 @@ def main() -> None:
         for model_id in MODEL_ORDER
     }
 
-    MODEL_DIR.mkdir(parents=True, exist_ok=True)
-    mlp_model.save(str(NEURAL_MODEL_PATH))
-    logistic_model.save(str(LOGISTIC_MODEL_PATH))
-    gru_model.save(str(GRU_MODEL_PATH))
+    model_dir.mkdir(parents=True, exist_ok=True)
+    mlp_model.save(str(neural_model_path))
+    logistic_model.save(str(logistic_model_path))
+    decision_tree_model.save(str(decision_tree_model_path))
+    random_forest_model.save(str(random_forest_model_path))
+    gru_model.save(str(gru_model_path))
     _save_dataset(
         processed_dir / "ims_train_features.npz",
         train_features,
@@ -830,8 +951,8 @@ def main() -> None:
         "scaler": {"means": means.tolist(), "scales": scales.tolist()},
         "models": {
             "neural_network_cpp": {
-                "path": str(NEURAL_MODEL_PATH),
-                "sha256": sha256_file(NEURAL_MODEL_PATH),
+                "path": str(neural_model_path),
+                "sha256": sha256_file(neural_model_path),
                 "architecture": [
                     len(FEATURE_NAMES),
                     NEURAL_NETWORK_HIDDEN_UNITS,
@@ -844,14 +965,33 @@ def main() -> None:
                 "regularizer_strength": NEURAL_NETWORK_L2_STRENGTH,
             },
             "logistic_regression": {
-                "path": str(LOGISTIC_MODEL_PATH),
-                "sha256": sha256_file(LOGISTIC_MODEL_PATH),
+                "path": str(logistic_model_path),
+                "sha256": sha256_file(logistic_model_path),
                 "seed": NEURAL_NETWORK_SEED,
                 "seed_effect": "not applicable; deterministic optimizer",
             },
+            "decision_tree_cpp": {
+                "path": str(decision_tree_model_path),
+                "sha256": sha256_file(decision_tree_model_path),
+                "max_depth": DECISION_TREE_MAX_DEPTH,
+                "min_samples_split": DECISION_TREE_MIN_SAMPLES_SPLIT,
+                "min_samples_leaf": DECISION_TREE_MIN_SAMPLES_LEAF,
+            },
+            "random_forest_cpp": {
+                "path": str(random_forest_model_path),
+                "sha256": sha256_file(random_forest_model_path),
+                "n_estimators": RANDOM_FOREST_ESTIMATORS,
+                "max_depth": RANDOM_FOREST_MAX_DEPTH,
+                "min_samples_leaf": RANDOM_FOREST_MIN_SAMPLES_LEAF,
+                "random_state": RANDOM_FOREST_SEED,
+                "n_jobs": RANDOM_FOREST_N_JOBS,
+                "bootstrap": True,
+                "oob_accuracy": model_metrics["random_forest_cpp"]["oob_accuracy"],
+                "oob_coverage": model_metrics["random_forest_cpp"]["oob_coverage"],
+            },
             "gru_cpp": {
-                "path": str(GRU_MODEL_PATH),
-                "sha256": sha256_file(GRU_MODEL_PATH),
+                "path": str(gru_model_path),
+                "sha256": sha256_file(gru_model_path),
                 "architecture": {
                     "input_features": len(FEATURE_NAMES),
                     "time_steps": SEQUENCE_LENGTH,
@@ -870,13 +1010,13 @@ def main() -> None:
         "test_samples": int(aligned_test_labels.size),
         "full_test_samples": int(test_labels.size),
     }
-    METADATA_PATH.parent.mkdir(parents=True, exist_ok=True)
-    metadata_temporary_path = METADATA_PATH.with_suffix(".json.tmp")
+    metadata_path.parent.mkdir(parents=True, exist_ok=True)
+    metadata_temporary_path = metadata_path.with_suffix(".json.tmp")
     metadata_temporary_path.write_text(
         json.dumps(metadata, indent=2) + "\n",
         encoding="utf-8",
     )
-    os.replace(metadata_temporary_path, METADATA_PATH)
+    os.replace(metadata_temporary_path, metadata_path)
 
     print(f"Positive samples in training: {int(train_labels.sum()):,}")
     print(f"Positive aligned samples in 2nd_test: {int(aligned_test_labels.sum()):,}")

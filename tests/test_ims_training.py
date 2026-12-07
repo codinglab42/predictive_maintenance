@@ -1,25 +1,53 @@
 from __future__ import annotations
 
-import unittest
+import csv
 import tempfile
+import unittest
 from pathlib import Path
 
 import numpy as np
 
 from scripts.train_ims_model import (
+    MODEL_ORDER,
     THRESHOLD_CANDIDATES,
     _baseline_normalize_features,
     _build_sliding_windows,
     _confirmed_alarms,
     _load_dataset,
     _metrics,
+    _positive_class_probabilities,
     _rolling_mean_by_bearing,
+    _save_predictions,
     _threshold_diagnostics,
     _validate_probabilities,
 )
 
 
 class IMSTrainingTests(unittest.TestCase):
+    def test_prediction_export_includes_random_forest_as_a_fifth_model(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary_dir:
+            path = Path(temporary_dir) / "predictions.csv"
+            probabilities = {
+                model_id: np.asarray([0.6]) for model_id in MODEL_ORDER
+            }
+            thresholds = {model_id: 0.5 for model_id in MODEL_ORDER}
+            _save_predictions(
+                path,
+                np.asarray(["bearing_1"]),
+                np.asarray(["2003-10-22 12:00:00"]),
+                np.asarray([15]),
+                np.asarray([0]),
+                probabilities,
+                thresholds,
+            )
+
+            with path.open(newline="", encoding="utf-8") as predictions_file:
+                rows = list(csv.DictReader(predictions_file))
+
+        model_ids = {row["model_id"] for row in rows}
+        self.assertIn("random_forest_cpp", model_ids)
+        self.assertEqual(model_ids, set(MODEL_ORDER))
+
     def test_baseline_normalization_uses_first_thirty_chronological_samples_per_bearing(
         self,
     ) -> None:
@@ -139,6 +167,25 @@ class IMSTrainingTests(unittest.TestCase):
     def test_probability_validation_requires_one_finite_score_per_sample(self) -> None:
         with self.assertRaisesRegex(ValueError, "one probability"):
             _validate_probabilities([0.2, 1.2], 2, "model")
+
+    def test_decision_tree_probabilities_select_the_positive_class_by_label(self) -> None:
+        probabilities = _positive_class_probabilities(
+            np.asarray([[0.8, 0.2], [0.1, 0.9]]),
+            np.asarray([1.0, 0.0]),
+            2,
+            "decision tree",
+        )
+
+        np.testing.assert_array_equal(probabilities, [0.8, 0.1])
+
+    def test_decision_tree_probabilities_require_a_positive_class(self) -> None:
+        with self.assertRaisesRegex(ValueError, "positive class labeled 1"):
+            _positive_class_probabilities(
+                np.asarray([[0.8, 0.2]]),
+                np.asarray([0.0, 2.0]),
+                1,
+                "decision tree",
+            )
 
     def test_cached_dataset_requires_consistent_six_feature_arrays(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_dir:

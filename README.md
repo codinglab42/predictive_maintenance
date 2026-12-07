@@ -1,20 +1,40 @@
 # Manutenzione predittiva
 
 Pipeline sperimentale basata principalmente sul dataset NASA IMS Bearing.
-Estrae feature vibrazionali dai tre test IMS, confronta regressione logistica,
-MLP e GRU implementati in C++ e accessibili tramite pybind11, e usa `2nd_test`
-per una valutazione esplorativa. FEMTO/PRONOSTIA resta disponibile come
-pipeline secondaria.
+Estrae feature vibrazionali dai tre test IMS e confronta regressione logistica,
+albero decisionale, Random Forest, MLP e GRU della libreria C++ `ml_core`
+tramite pybind11. Il `2nd_test` fornisce una valutazione esplorativa;
+FEMTO/PRONOSTIA resta una pipeline secondaria.
 
 I dati provengono da prove accelerate di laboratorio, non da macchine in
 produzione. Le metriche sono una verifica tecnica della pipeline e non
 dimostrano prestazioni industriali.
 
+## Architettura della pipeline
+
+- **Dati e preprocessing:** sei feature vibrazionali per acquisizione, auto-zero
+  per bearing e `StandardScaler` fit solo sul training.
+- **Modelli tabellari:** regressione logistica e albero come baseline semplici,
+  Random Forest come ensemble non lineare e MLP come rete per singola
+  acquisizione. La foresta amplia il confronto, non sostituisce la GRU.
+- **Modello temporale:** la GRU riceve finestre di 15 acquisizioni, mantenute
+  separate per bearing.
+- **Valutazione e serving:** training su `1st_test` e `3rd_test`; gli artefatti
+  per il replay sono salvati su disco e serviti senza inferenza live. L'OOB è
+  una diagnostica della foresta sul training.
+
+Il task attuale è una classificazione binaria basata su etichette proxy, non
+una stima RUL. Il `2nd_test` viene usato per tuning esplorativo di soglie e
+modello predefinito: quei risultati non sono indipendenti né adatti a decisioni
+operative. Prima di un uso operativo, spostare selezione del modello e delle
+soglie su validazione separata per bearing/tempo e lasciare il test finale
+intatto.
+
 ## Requisiti
 
-`machineLearning` supporta Python 3.11 (`>=3.11,<3.12`). Crea l'ambiente,
-installa NumPy e installa la libreria locale `ml_core` (le cartelle devono
-essere sorelle):
+`ml_core` 4.4.0 o successiva richiede Python 3.11 (`>=3.11,<3.12`). Crea
+l'ambiente, installa le dipendenze e la libreria locale `ml_core` (le cartelle
+devono essere sorelle):
 
 ```bash
 python3.11 -m venv .venv
@@ -22,9 +42,14 @@ source .venv/bin/activate
 python -m pip install -r requirements.txt
 
 cd ../machineLearning
+./build.sh --dev --no-python-tests
 python -m pip install -e .
 cd ../predictive_maintenance
 ```
+
+Il loader cerca prima le build locali in `machineLearning/build-dev/` e poi in
+`build/`; dopo aver aggiornato la libreria, ricostruire il binding con Python
+3.11 prima del training.
 
 Per estrarre gli archivi IMS servono inoltre `py7zr`, `libarchive-c` e una
 installazione di sistema di libarchive; i due pacchetti Python sono inclusi in
@@ -58,9 +83,9 @@ cartella condivisa:
 python scripts/extract_ims.py --output-dir data/raw/ims
 ```
 
-Prepara le feature e addestra tre modelli C++ tramite pybind11: regressione
-logistica, MLP istantaneo e GRU ricorrente. Il `2nd_test` viene usato come
-insieme di valutazione esplorativa:
+Prepara le feature e addestra cinque modelli C++ tramite pybind11: regressione
+logistica, albero decisionale, Random Forest, MLP istantaneo e GRU ricorrente.
+Il `2nd_test` viene usato come insieme di valutazione esplorativa:
 
 ```bash
 python scripts/train_predictive_maintenance.py
@@ -76,13 +101,21 @@ Il training usa solo `1st_test` e `3rd_test`. Per ogni bearing e serie, le sei
 feature dei primi 30 file cronologici vengono mediate e sottratte dall'intera
 sequenza; per il `2nd_test` la stessa trasformazione usa soltanto i suoi primi
 30 file, senza etichette. Lo `StandardScaler` è poi fit-tato sul training
-normalizzato e applicato al test senza rifit. Il baseline logistico e l'MLP
-usano tutte le acquisizioni di training; la GRU usa finestre scorrevoli di 15
-acquisizioni separate per bearing, con 12 unità e un output Sigmoid. Le tre
-inferenze usano `predict_proba`; l'MLP `6-12-1` mantiene ReLU, 60 epoche e
-regolarizzazione L2 (`0.01`), mentre la GRU è addestrata con BPTT. Tutte le
-reti usano seed `42`; la regressione logistica è deterministica per
-inizializzazione a zero. Le sei feature sono RMS, deviazione standard,
+normalizzato e applicato al test senza rifit. Regressione logistica, albero,
+Random Forest e MLP usano tutte le acquisizioni di training; l'albero ha
+profondità massima 6 e almeno 5 campioni per foglia. La Random Forest usa
+64 alberi, profondità massima 12, almeno 5 campioni per foglia, seed 42 e
+training sequenziale (`n_jobs=1`); accuratezza OOB e copertura sono salvate
+come diagnostica del training, non usate per calibrare la soglia. Questa è una
+configurazione iniziale da confrontare, non un tuning validato. La GRU usa
+finestre scorrevoli di 15 acquisizioni separate per bearing, con 12 unità e un
+output Sigmoid. Le reti MLP
+e GRU usano seed `42`; la regressione logistica è deterministica per
+inizializzazione a zero. Tutti i modelli usano `predict_proba`; per l'albero
+e la Random Forest la pipeline seleziona la colonna della classe positiva
+usando `classes_`.
+L'MLP `6-12-1` mantiene ReLU, 60 epoche e regolarizzazione L2 (`0.01`), mentre
+la GRU è addestrata con BPTT. Le sei feature sono RMS, deviazione standard,
 curtosi, asimmetria, picco-picco e fattore di cresta. Nel `1st_test` le due
 colonne di ciascun cuscinetto sono elaborate separatamente e le sei feature
 risultanti vengono mediate; nel `2nd_test` e `3rd_test` ogni cuscinetto ha una
@@ -97,7 +130,7 @@ target 1: bearing 3 e 4 in `1st_test`, bearing 1 in `2nd_test`, bearing 3 in
 `3rd_test`. Per i campioni il cui numero non è divisibile per quattro, l'inizio
 della finestra positiva è l'indice `floor(0.75 * N)`.
 
-I tre modelli vengono confrontati sugli stessi 970 istanti del `2nd_test`,
+I cinque modelli vengono confrontati sugli stessi 970 istanti del `2nd_test`,
 dai file `15` a `984`; le finestre GRU non attraversano mai i confini tra
 bearing. Per ciascun modello si sceglie la soglia che massimizza F1 dopo una
 media mobile causale di 5 campioni e la conferma di 3 campioni consecutivi;
@@ -112,12 +145,14 @@ Modelli, soglie, probabilità long-form e metriche sono salvati in
 Il training stampa Precision, Recall, F1, tempi di fit/inferenza, file del
 primo allarme su Bearing 1 e conteggio degli episodi di falsi allarmi sui
 bearing sani.
-Per ripetere soltanto fit e valutazione usando le feature già estratte:
+Per ripetere soltanto fit e valutazione usando le feature già estratte; usare
+`--model-dir` per salvare gli artefatti in una directory diversa da `models/`:
 
 ```bash
 python scripts/train_predictive_maintenance.py \
   --data-dir data/raw/ims \
   --processed-dir /mnt/shared/predictive-maintenance/processed \
+  --model-dir models \
   --reuse-features
 ```
 
@@ -131,18 +166,20 @@ Apri `http://127.0.0.1:8502`. Il server è accessibile solo dalla macchina
 locale, legge una fotografia dei file elaborati all'avvio e serve Plotly
 dal pacchetto installato, senza connessioni a servizi esterni. Replay e filtri
 sono calcolati nel browser; riavvia il server dopo aver rigenerato i dati.
-Il modello C++ non viene eseguito in tempo reale durante il replay.
+Il modello C++ non viene eseguito in tempo reale durante il replay. Per mostrare
+la Random Forest occorre prima rigenerare predizioni e metriche: il codice
+aggiornato non modifica automaticamente gli artefatti già presenti.
 
 Il cruscotto mostra le probabilità dei quattro cuscinetti del `2nd_test`, con
-selettore per regressione logistica, MLP e GRU, replay Play/Pausa, soglia
-configurabile, Health Index e stati di allarme. Le probabilità sono state
-prodotte dai tre modelli C++ tramite pybind11; l'app usa i file elaborati e
-non riesegue l'inferenza al cambio di acquisizione.
+selettore per regressione logistica, albero decisionale, Random Forest, MLP e
+GRU, replay Play/Pausa, soglia configurabile, Health Index e stati di allarme. Le
+probabilità sono prodotte dai cinque modelli C++ tramite pybind11; l'app usa
+i file elaborati e non riesegue l'inferenza al cambio di acquisizione.
 Per il replay, il cruscotto usa una media mobile causale delle ultime cinque
 acquisizioni (o di quelle disponibili all'inizio); un allarme critico scatta
 solo dopo tre valori consecutivi della media sopra soglia e si azzera quando
 la media torna sotto o alla soglia. Card, Health Index, grafico e report usano
-la stessa serie filtrata. Il pannello ingegneristico confronta i tre modelli
+la stessa serie filtrata. Il pannello ingegneristico confronta i cinque modelli
 con Precision, Recall, F1, tempi, soglie, primo allarme e falsi allarmi sui
 bearing sani. Le soglie sono ottimizzate con la stessa regola temporale, ma
 usano le etichette del test: il replay resta una simulazione storica e i
@@ -381,7 +418,7 @@ La barra laterale permette di scegliere Italiano, English o 中文, scorrere i
 970 istanti allineati (file `15`–`984`), cambiare modello, regolare la soglia
 e avviare o mettere in pausa il replay. La vista principale mostra stato
 macchina, indice di salute globale, quattro componenti e probabilità fino
-all'acquisizione selezionata. Il pannello tecnico confronta i tre modelli,
+all'acquisizione selezionata. Il pannello tecnico confronta i cinque modelli,
 mostra RMS e curtosi e consente di scaricare un report CSV o TXT per i
 cuscinetti critici.
 

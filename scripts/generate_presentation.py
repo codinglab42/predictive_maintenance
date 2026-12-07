@@ -38,13 +38,26 @@ MUTED = "94A3B8"
 GRID = "2B3543"
 FONT = "Aptos"
 
-MODEL_ORDER = ("logistic_regression", "neural_network_cpp", "gru_cpp")
+MODEL_ORDER = (
+    "logistic_regression",
+    "decision_tree_cpp",
+    "random_forest_cpp",
+    "neural_network_cpp",
+    "gru_cpp",
+)
+LEGACY_MODEL_ORDER = ("logistic_regression", "neural_network_cpp", "gru_cpp")
 MODEL_SHORT_NAMES = {
     "logistic_regression": "Logistica C++",
+    "decision_tree_cpp": "Albero C++",
+    "random_forest_cpp": "Random Forest C++",
     "neural_network_cpp": "MLP C++",
     "gru_cpp": "GRU C++",
 }
 CORE_MODELS = ("Ridge", "Logistic", "MLP", "SimpleRNN", "LSTM", "GRU")
+
+
+def _available_model_order(models: dict[str, Any]) -> tuple[str, ...]:
+    return tuple(model_id for model_id in MODEL_ORDER if model_id in models)
 
 
 def color(hex_value: str) -> RGBColor:
@@ -61,9 +74,10 @@ def load_metrics(path: Path) -> dict[str, Any]:
     if not isinstance(document, dict):
         raise ValueError(f"IMS metrics JSON must contain an object: {path}")
     models = document.get("models")
-    if not isinstance(models, dict) or set(MODEL_ORDER) - set(models):
-        raise ValueError("IMS metrics JSON must contain all three benchmark models")
-    for model_id in MODEL_ORDER:
+    if not isinstance(models, dict) or set(LEGACY_MODEL_ORDER) - set(models):
+        raise ValueError("IMS metrics JSON is missing required benchmark models")
+    model_order = _available_model_order(models)
+    for model_id in model_order:
         model = models[model_id]
         if not isinstance(model, dict):
             raise ValueError(f"Invalid metrics for {model_id}")
@@ -82,7 +96,7 @@ def load_metrics(path: Path) -> dict[str, Any]:
             except (TypeError, ValueError) as error:
                 raise ValueError(f"Invalid first alarm index for {model_id}") from error
     active_model = document.get("active_model")
-    if active_model not in MODEL_ORDER:
+    if active_model not in model_order:
         raise ValueError("IMS metrics JSON has an invalid active_model")
     try:
         test_samples = int(document["test_samples"])
@@ -227,7 +241,7 @@ def format_seconds(value: float) -> str:
 
 def slide_title(prs: Presentation, metrics: dict[str, Any]) -> None:
     slide = prs.slides.add_slide(prs.slide_layouts[6])
-    add_base(slide, 1, "ml_core / libreria C++")
+    add_base(slide, 1, "ml_core / libreria C++ 4.4.0")
     add_text(
         slide,
         "ml_core: motore di Machine Learning\nproprietario in C++",
@@ -244,7 +258,7 @@ def slide_title(prs: Presentation, metrics: dict[str, Any]) -> None:
         ("03  Motore proprietario C++", "Libreria AI sviluppata da zero in C++ con Eigen e binding Python tramite pybind11."),
     ]
     capability_points = [
-        ("04  Modelli e ottimizzatori", "Regressione, reti Dense e ricorrenti; SGD, Momentum, Adam, RMSprop e Adagrad."),
+        ("04  Modelli e ottimizzatori", "Regressione, alberi e foreste; reti Dense/ricorrenti; SGD, Momentum, Adam, RMSprop e Adagrad."),
         ("05  Interfacce e portabilità", "Core riutilizzabile con binding Python; deployment Edge e risorse sul dispositivo da verificare."),
     ]
     for index, (title, body) in enumerate(core_points):
@@ -402,7 +416,7 @@ def slide_iteration(prs: Presentation) -> None:
     items = [
         ("01", "Sbilanciamento / FEMTO", "Il forte sbilanciamento dei target ha guidato la scelta del run-to-failure NASA IMS e di una proxy label sull'ultimo 25% della vita.", CYAN),
         ("02", "Variabilità sensori", "Auto-zero per bearing: sottrazione della media delle prime 30 acquisizioni. StandardScaler fit solo su 1st_test + 3rd_test; poi transform sul 2nd_test.", GREEN),
-        ("03", "Score e allarmi", "Uso di predict_proba, MLP con L2 e filtro causale: rolling mean 5 + persistenza di 3 step consecutivi sopra soglia.", AMBER),
+        ("03", "Score e allarmi", "Confronto tra baseline lineari, alberi/foreste, MLP e GRU; filtro causale: rolling mean 5 + persistenza di 3 step sopra soglia.", AMBER),
     ]
     for index, (number, title, body, accent) in enumerate(items):
         x = 0.72 + index * 4.17
@@ -416,6 +430,7 @@ def slide_iteration(prs: Presentation) -> None:
 def slide_benchmark(prs: Presentation, metrics: dict[str, Any]) -> None:
     slide = prs.slides.add_slide(prs.slide_layouts[6])
     models = metrics["models"]
+    model_order = _available_model_order(models)
     sample_count = int(metrics["test_samples"])
     full_sample_count = int(metrics["full_test_samples"])
     bearing_count = 4
@@ -424,13 +439,13 @@ def slide_benchmark(prs: Presentation, metrics: dict[str, Any]) -> None:
     last_file = full_sample_count // bearing_count
     add_header(
         slide, 7, "benchmark / NASA IMS",
-        "Logistica vs MLP vs GRU C++",
+        "Confronto modelli C++ su NASA IMS",
         f"2nd_test, {sample_count:,} finestre allineate ({per_bearing} per bearing; file {first_file}-{last_file}). "
         "Metriche dopo rolling mean 5 e persistenza 3.",
     )
     headers = ("Modello", "Precision", "Recall", "F1", "Fit", "Inferenza", "Primo allarme B1", "FP sani")
     rows = []
-    for model_id in MODEL_ORDER:
+    for model_id in model_order:
         model = models[model_id]
         alarm = model.get("first_alarm_bearing_1_file")
         rows.append(
@@ -445,14 +460,22 @@ def slide_benchmark(prs: Presentation, metrics: dict[str, Any]) -> None:
                 str(int(model["healthy_false_alarm_episodes"])),
             )
         )
-    table_shape = slide.shapes.add_table(4, len(headers), Inches(0.65), Inches(2.0), Inches(12.05), Inches(2.35))
+    table_height = 0.45 + 0.42 * len(rows)
+    table_shape = slide.shapes.add_table(
+        len(rows) + 1,
+        len(headers),
+        Inches(0.65),
+        Inches(2.0),
+        Inches(12.05),
+        Inches(table_height),
+    )
     table = table_shape.table
     widths = (2.12, 1.3, 1.25, 1.05, 1.15, 1.38, 1.85, 1.55)
     for column, width in zip(table.columns, widths, strict=True):
         column.width = Inches(width)
     for row_index, values in enumerate((headers, *rows)):
-        is_active_model = row_index > 0 and MODEL_ORDER[row_index - 1] == metrics["active_model"]
-        table.rows[row_index].height = Inches(0.52 if row_index == 0 else 0.61)
+        is_active_model = row_index > 0 and model_order[row_index - 1] == metrics["active_model"]
+        table.rows[row_index].height = Inches(0.45 if row_index == 0 else 0.42)
         for column_index, value in enumerate(values):
             cell = table.cell(row_index, column_index)
             cell.fill.solid()
@@ -486,9 +509,17 @@ def slide_benchmark(prs: Presentation, metrics: dict[str, Any]) -> None:
         f'primo allarme file {active["first_alarm_bearing_1_file"]}  |  falsi allarmi sani: {healthy_detail}',
         1.0, 5.47, 11.2, 0.28, size=11, text_color=WHITE,
     )
+    random_forest_metrics = models.get("random_forest_cpp", {})
+    oob_accuracy = random_forest_metrics.get("oob_accuracy")
+    oob_note = (
+        f" Random Forest OOB accuracy: {float(oob_accuracy):.3f}."
+        if oob_accuracy is not None
+        else ""
+    )
     add_text(
         slide,
-        "Nota: tuning soglia eseguito sui label del 2nd_test; questo confronto è esplorativo, non una verifica cieca/indipendente. Target proxy Bearing 1: file 739.",
+        "Nota: tuning soglia eseguito sui label del 2nd_test; questo confronto è esplorativo, non una verifica cieca/indipendente. Target proxy Bearing 1: file 739."
+        + oob_note,
         0.83, 6.27, 11.7, 0.48, size=9, text_color=AMBER,
     )
 
@@ -522,7 +553,7 @@ def slide_web(prs: Presentation) -> None:
     add_line(slide, 6.64, 2.57, 12.15, 2.57, GRID, 0.8)
     add_text(slide, "STONECUT  /  LIVE DASHBOARD SCREENSHOT", 6.58, 2.3, 5.7, 0.22, size=9, text_color=CYAN, bold=True)
     add_text(slide, "PLACEHOLDER\nInserire qui lo screenshot del cruscotto dal vivo", 6.82, 3.28, 5.15, 0.9, size=18, text_color=MUTED, bold=True, align=PP_ALIGN.CENTER, valign=MSO_ANCHOR.MIDDLE)
-    add_text(slide, "Dati storici NASA IMS  |  selettore Logistica / MLP / GRU", 6.6, 5.66, 5.9, 0.3, size=10, text_color=MUTED)
+    add_text(slide, "Dati storici NASA IMS  |  Logistica / Albero / Random Forest / MLP / GRU", 6.6, 5.66, 5.9, 0.3, size=9, text_color=MUTED)
 
 
 def slide_limits(prs: Presentation) -> None:

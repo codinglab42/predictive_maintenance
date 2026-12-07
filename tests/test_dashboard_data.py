@@ -152,7 +152,7 @@ class DashboardDataTests(unittest.TestCase):
         self.assertEqual(series.alert_threshold, 0.65)
         np.testing.assert_array_equal(series.above_threshold, [False, True])
 
-    def test_ims_dashboard_aligns_three_model_scores_to_file_fifteen_onward(self) -> None:
+    def test_ims_dashboard_aligns_model_scores_to_file_fifteen_onward(self) -> None:
         timestamps = np.asarray(
             [f"2003-10-22 12:{index:02d}:00" for index in range(20)],
             dtype=str,
@@ -166,6 +166,8 @@ class DashboardDataTests(unittest.TestCase):
         )
         model_probabilities = {
             "logistic_regression": 0.61,
+            "decision_tree_cpp": 0.67,
+            "random_forest_cpp": 0.69,
             "neural_network_cpp": 0.72,
             "gru_cpp": 0.83,
         }
@@ -203,6 +205,14 @@ class DashboardDataTests(unittest.TestCase):
         np.testing.assert_allclose(
             series.probabilities_by_model["logistic_regression"],
             [0.61] * 6,
+        )
+        np.testing.assert_allclose(
+            series.probabilities_by_model["decision_tree_cpp"],
+            [0.67] * 6,
+        )
+        np.testing.assert_allclose(
+            series.probabilities_by_model["random_forest_cpp"],
+            [0.69] * 6,
         )
         self.assertEqual(series.alert_threshold, 0.7)
 
