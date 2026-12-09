@@ -676,3 +676,36 @@ independent confirmation).
 python scripts/benchmark_hydraulic_anomaly.py --protocol 3 \
   --output-dir data/processed/evaluation/hydraulic-anomaly-v3 --seeds 42 43 44 45 46
 ```
+
+### 8.3 Confirmation of protocol 3 on new group splits
+
+Status: **proposal, written before running it.** Protocol 3 (section 8.2) was chosen
+after seeing protocols 1 and 2 on the same test groups, and its pump-leakage result was
+unexpected. This run checks whether the verdicts survive other splits of the same data.
+
+- **Unchanged:** everything in section 8.2, with no code change: features, detectors,
+  cap of 10 cycles per group, out-of-fold threshold, group-weighted metrics, and the
+  verdict rule. Only the seeds change.
+- **Seeds:** 101–110 (ten new splits instead of five; none used before). Each seed also
+  reseeds the Isolation Forest, the out-of-fold folds and the group cap.
+- **What it is and is not:** a new random assignment of condition groups to train,
+  validation and test, so new test groups for each seed, but the same rig, the same
+  campaign and the same 144 groups. Some groups will appear in the test of both runs. It
+  therefore tests robustness to the split, not generalisation to other machines or
+  datasets.
+- **Interpretation, fixed now:** for each task and detector, *confirmed* if the verdict of
+  section 8 on the ten new seeds is the same as in protocol 3 (detected / inconclusive /
+  no separation). With ten seeds the "at most 10% false alarms in every seed" condition is
+  stricter than with five, so a detector that is separable (mean AUC at least 0.8) but
+  fails that condition in one or two seeds is reported as inconclusive, together with the
+  number of seeds that passed it. Also reported: the range of the AUC across seeds and
+  the share of seeds with AUC at least 0.8. The pump-leakage forest is the result to
+  watch: I expect it to be the least stable, and if the mean AUC falls below 0.8 or the
+  share of seeds is small, it is reported as not confirmed.
+- **No changes after the run:** no further tuning; further ideas become a new protocol.
+
+```bash
+python scripts/benchmark_hydraulic_anomaly.py --protocol 3 \
+  --output-dir data/processed/evaluation/hydraulic-anomaly-v3-confirm \
+  --seeds 101 102 103 104 105 106 107 108 109 110
+```
