@@ -637,3 +637,42 @@ like, but the test cycles were already seen: this is not an independent confirma
 python scripts/benchmark_hydraulic_anomaly.py --protocol 2 \
   --output-dir data/processed/evaluation/hydraulic-anomaly-v2 --seeds 42 43 44 45 46
 ```
+
+### 8.2 Protocol 3: group-balanced training and group-weighted evaluation
+
+Status: **proposal, written before running it.** Motivated by protocol 2 (section 8.1):
+the condition group with 230 cycles dominates cycle-weighted rates, and three groups of
+about 200 cycles weigh as much as all others together (typical group: 10 cycles). Both
+the models and the metrics are therefore driven by a few long runs. Protocol 3 balances
+groups in both places. It uses the same group split and seeds as protocols 1 and 2, so
+the test groups are not new (this is a re-weighting of results already seen, not an
+independent confirmation).
+
+- **Unchanged:** data, four tasks, 56 features, detectors, group split (seeds 42–46),
+  the out-of-fold threshold of section 8.1 (5 folds by group, 95th percentile).
+- **Training balance:** at most **10 cycles per group** are used for fitting, for the
+  out-of-fold scores, and for the threshold (a seeded random subset of each larger
+  group). Test cycles are not subsampled.
+- **Group-weighted metrics on test:** each condition group counts once.
+  - false-alarm rate = mean over normal test groups of the share of the group's
+    cycles at or above the threshold;
+  - recall = the same over degraded test groups;
+  - AUC = weighted AUC with each cycle weighted by 1 / (size of its group), so every
+    normal group and every degraded group has equal total weight.
+  Cycle-weighted values from protocols 1 and 2 are kept in the reports for comparison.
+- **Also reported:** the number of normal test groups with a false-alarm share above 50%
+  (atypical normal conditions), and per-level group-weighted AUC.
+- **Interpretation, fixed now:** same thresholds as section 8: *detected* if the mean
+  group-weighted AUC is at least 0.8 and the group-weighted false-alarm rate is at most
+  10% in every seed; below 0.65 no separation; otherwise inconclusive. I expect the
+  cooler to separate (AUC about 0.99) and no longer be dominated by one group, but I do
+  not know whether seed 42 will drop under 10%: if a group-weighted rate stays above
+  10% the cooler remains inconclusive and that is the result. Valve and pump leakage
+  are expected to stay without separation.
+- **No tuning on test:** the cap (10), the weights and the thresholds are fixed here;
+  no further changes after the first run, only a new numbered protocol.
+
+```bash
+python scripts/benchmark_hydraulic_anomaly.py --protocol 3 \
+  --output-dir data/processed/evaluation/hydraulic-anomaly-v3 --seeds 42 43 44 45 46
+```
