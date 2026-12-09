@@ -42,6 +42,16 @@ class TestHydraulicAnomaly(unittest.TestCase):
         self.assertEqual(groups[0], groups[1])
         self.assertNotEqual(groups[0], groups[2])
 
+    def test_out_of_fold_scores_cover_only_pooled_cycles_and_hold_out_groups(self):
+        rng = np.random.default_rng(0)
+        groups = np.repeat(np.arange(12), 5)
+        features = rng.normal(size=(60, 4))
+        pooled = groups < 10
+        scores = hyd.out_of_fold_scores(features, groups, pooled, seed=1)
+        for values in scores.values():
+            self.assertFalse(np.isnan(values[pooled]).any())
+            self.assertTrue(np.isnan(values[~pooled]).all())
+
     def test_verdict_follows_the_fixed_rule(self):
         self.assertEqual(hyd.verdict([0.9, 0.85], [0.05, 0.1]), "detected")
         self.assertEqual(hyd.verdict([0.9, 0.85], [0.05, 0.2]), "inconclusive")

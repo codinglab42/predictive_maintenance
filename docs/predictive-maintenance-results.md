@@ -250,3 +250,37 @@ separability, not generalisation to other machines; with 9–12 normal test grou
 per-seed false-alarm rate is noisy. The z-score baseline is not clearly worse overall
 (better on pump leakage), so the forest is not shown to be superior. Nothing was tuned
 on the test; any change becomes a new numbered protocol.
+
+### Hydraulic Systems, protocol 2 (out-of-fold threshold)
+
+Protocol: [section 8.1](./evaluation-protocol.md#81-protocol-2-threshold-from-out-of-fold-scores-of-unseen-groups),
+run once as written (same seeds and group split as protocol 1, so the test cycles are
+not new). Protocol 1 was re-run through the refactored code and gives identical
+numbers. Means over seeds on test; false alarms per seed in brackets.
+
+| Task | Method | AUC | Recall | False alarms per seed | Verdict |
+| --- | --- | ---: | ---: | --- | --- |
+| Cooler | z-score | 0.998 | 1.00 | 0.60, 0.00, 0.01, 0.00, 0.00 | inconclusive |
+| Cooler | Isolation Forest | 0.993 | 1.00 | 0.63, 0.00, 0.00, 0.00, 0.00 | inconclusive |
+| Valve | z-score | 0.484 | 0.03 | 0.00, 0.05, 0.00, 0.11, 0.04 | no separation |
+| Valve | Isolation Forest | 0.401 | 0.04 | 0.01, 0.00, 0.01, 0.57, 0.01 | no separation |
+| Pump leakage | z-score | 0.639 | 0.15 | 0.10, 0.06, 0.01, 0.01, 0.03 | no separation |
+| Pump leakage | Isolation Forest | 0.548 | 0.20 | 0.09, 0.01, 0.00, 0.01, 0.01 | no separation |
+| Accumulator | z-score | 0.747 | 0.40 | 0.07, 0.02, 0.05, 0.00, 0.01 | inconclusive |
+| Accumulator | Isolation Forest | 0.877 | 0.33 | 0.01, 0.00, 0.01, 0.00, 0.00 | detected |
+
+Against the expectation fixed beforehand: the threshold is much more stable (cooler
+false alarms 0–1% in four seeds for both methods, instead of up to 20%), but seed 42
+still gives 60–63%, so the cooler stays **inconclusive**, which was the stated
+alternative outcome. Valve and pump leakage stay without separation, as expected,
+and the accumulator is unchanged for the forest.
+
+A descriptive check after the run (nothing was changed because of it) explains seed 42:
+the condition group (valve 100, leakage 0, accumulator 90) has 230 cycles, over twenty
+times the typical 10; in that seed it falls in test, makes up most of the normal test
+cycles, and its scores (median 10.4 against a threshold of 3.3) are far from every
+other normal group, which are almost all below the threshold. So cycle-weighted rates
+are dominated by a few long runs: three groups have about 200 cycles each. The cooler
+therefore separates well, and the remaining failure is one atypical normal operating
+condition that no training group resembles, not the threshold sampling. A group-weighted
+evaluation, or treating long runs separately, would be a new numbered protocol.
