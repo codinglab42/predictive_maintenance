@@ -127,6 +127,10 @@ sempre nuove directory di output. I risultati C-MAPSS e IMS sono esplorativi
   `docs/predictive-maintenance-results.md`): cooler AUC ~0.995 ma soglia instabile
   (inconclusivo); accumulatore rilevato solo da IF (AUC 0.88); valvola e perdita
   pompa nessuna separazione. Output in `data/processed/evaluation/hydraulic-anomaly`.
+- **Hydraulic protocollo 2** (soglia out-of-fold, sez. 8.1): soglia molto piu stabile
+  ma raffreddatore ancora inconcludente solo sul seed 42 (un gruppo da 230 cicli,
+  condizione normale atipica, domina il test); accumulatore IF ancora rilevato.
+  Output in `data/processed/evaluation/hydraulic-anomaly-v2`.
 - Poi: CARE, causRCA (vedi sezione dataset sotto).
 - Rilevare uno stato anomalo non equivale a prevedere un guasto futuro;
   verificare licenze e disponibilità prima di usare o ridistribuire dati.
