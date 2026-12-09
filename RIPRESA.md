@@ -49,7 +49,7 @@ allarmi o sostituzioni in un impianto reale.
 - I modelli IMS e le metriche attualmente salvati non sono ancora stati
   rigenerati con la Random Forest. Non sovrascrivere artefatti esistenti senza
   verificare prima i percorsi effettivi di output.
-- `python3.11 -m unittest discover -s tests -v` ha superato **66 test**. Smoke
+- `python3.11 -m unittest discover -s tests` ha superato **110 test** (9 dicembre 2026, build 4.5.0). Smoke
   test della build `build-dev` superato per fit RF, training parallelo, OOB e
   serializzazione.
 - È stato eseguito un retraining end-to-end temporaneo su cache IMS, salvando
@@ -68,15 +68,19 @@ rigenerati.** La prova end-to-end temporanea dimostra che la pipeline a cinque
 modelli funziona, ma la demo continua a usare i file già presenti finché non si
 esegue il training con i percorsi di output concordati.
 
-Le cache IMS sono presenti in `data/processed/`. Al momento della verifica
-`/mnt/shared/predictive-maintenance` non era disponibile: verificare mount e
-percorsi prima di usare i valori predefiniti. Esistono modifiche locali non
-committate, incluse quelle dell'integrazione dell'albero: preservarle.
+Le cache IMS sono presenti in `data/processed/`; i dati grezzi in
+`/mnt/shared/predictive-maintenance/raw/` (`care`, `cmapss`, `femto`, `hydraulic`, `ims`,
+`metropt3`, `xjtu_sy`). Verificare mount e percorsi prima di usare i valori predefiniti.
+I due repository erano puliti e allineati al remoto il 9 dicembre 2026.
 
 ## Prossimi passi suggeriti
 
+0. Benchmark su dati reali: MetroPT-3, Hydraulic e CARE sono chiusi (sezione sotto).
+   Idee aperte: modello delle condizioni operative per CARE (serve un set di conferma
+   nuovo), causRCA (compatto, guasti simulati), presentazione da rigenerare (cita
+   `ml_core` 4.4.0).
 1. Usare un ambiente Python 3.11 compatibile e verificare il percorso del modulo
-   caricato; evitare build precedenti a `ml_core` 4.4.0.
+   caricato; evitare build precedenti a `ml_core` 4.4.0 (4.5.0 per `IsolationForest`).
 2. Concordare percorsi dei dati e degli output: il training salva cinque modelli
    e metadata in `models/` e può sovrascrivere artefatti esistenti. Usare
    `--model-dir` e `--processed-dir` espliciti durante la prima rigenerazione;
@@ -92,7 +96,7 @@ committate, incluse quelle dell'integrazione dell'albero: preservarle.
    test. Un eventuale regressore richiede prima un target continuo appropriato
    e una valutazione dedicata.
 
-## Benchmark e dataset (9 dicembre 2026)
+## Benchmark e dataset (aggiornato il 9 dicembre 2026)
 
 Protocollo: `docs/evaluation-protocol.md`; riepilogo versionato dei risultati:
 `docs/predictive-maintenance-results.md`. Gli output completi (report JSON e
@@ -117,7 +121,7 @@ sempre nuove directory di output. I risultati C-MAPSS e IMS sono esplorativi
   secondo la regola fissata (rapporto evento/sano ≥ 5). Non ritoccare i
   parametri sul test già visto. Idee non testate: feature per ciclo, finestre
   più lunghe, rifit periodico; richiederebbero un nuovo protocollo e meglio un
-  dataset con etichette più precise (Hydraulic Systems, CARE).
+  dataset con etichette più precise (poi valutati: Hydraulic Systems, CARE).
   Protocollo 3 (sezione 7.2: finestre orarie con feature di ciclo, riferimento
   mobile di 56 giorni, `--protocol 3`) eseguito: non informativo (rapporto
   evento/sano < 1; 1 evento su 2 rilevato da IF in 4 seed su 5, vicino al caso).
@@ -138,22 +142,20 @@ sempre nuove directory di output. I risultati C-MAPSS e IMS sono esplorativi
 - **Hydraulic conferma protocollo 3** (seed 101-110, sez. 8.3): confermati accumulatore IF
   rilevato (AUC 0.88, FA<=9%), valvola nessuna separazione; NON confermati raffreddatore IF
   (AUC 1.0 ma FA>10% in 2 seed su 10 -> inconcludente) e perdita pompa IF (AUC 0.83, >=0.8 in
-  7 seed su 10 -> inconcludente). Hydraulic chiuso; prossimo passo CARE.
+  7 seed su 10 -> inconcludente). Hydraulic chiuso.
   Output in `data/processed/evaluation/hydraulic-anomaly-v3-confirm`.
 - **CARE** v6 (protocollo sez. 9/9.1, un run senza tuning, `scripts/benchmark_care_anomaly.py`,
-  dati in `/mnt/shared/predictive-maintenance/raw/care`, solo parchi A e B estratti, C
-  riservato come conferma): farm B nessuna rilevazione (0/6 anomalie, 0/9 falsi allarmi,
+  dati in `/mnt/shared/predictive-maintenance/raw/care`, parchi A e B): farm B nessuna rilevazione (0/6 anomalie, 0/9 falsi allarmi,
   nessuna abilita); farm A la baseline status da sola prende 12/12 (AUC 1.0) e i detector
   non sono accreditati. Licenza CC BY-SA 4.0. Output in `data/processed/evaluation/care-anomaly`.
 - **CARE protocollo 2** (sez. 9.2, soglia 0.95, un run, output `care-anomaly-v2`): farm C (58 dataset,
   conferma) z-score AUC 0.82, TPR 0.63, FPR 0.19 = prova positiva ma NON accreditata perche la baseline
   status fa AUC 0.91; forest AUC 0.80, inconcludente. Farm C ora usata. Prossimo: modello condizioni
-  operative (protocollo 3, solo se si trova un nuovo set di conferma), causRCA.
-- Poi: causRCA (vedi sezione dataset sotto).
+  operative (protocollo 3) richiederebbe un nuovo set di conferma.
 - Rilevare uno stato anomalo non equivale a prevedere un guasto futuro;
   verificare licenze e disponibilità prima di usare o ridistribuire dati.
 
-## Dataset pubblici: valutazione e priorità
+## Dataset pubblici: valutazione e priorità (MetroPT-3, Hydraulic e CARE già valutati)
 
 La lista originale è in `/mnt/shared/predictive-maintenance/datasets.txt`.
 Il motore resta indipendente dai singoli dataset.
@@ -237,9 +239,8 @@ e licenza non sono ancora stati verificati.
   per preprocessing e classificazione. L'etichetta riguarda la qualità del
   prodotto, non un guasto della macchina.
 
-Per Isolation Forest completare prima il benchmark sintetico previsto; poi
-valutare MetroPT-3, Hydraulic Systems e CARE con protocolli adatti ai
-rispettivi dati. Considerare causRCA come successivo esperimento compatto e
+Per Isolation Forest il benchmark sintetico, MetroPT-3, Hydraulic Systems e CARE sono
+stati eseguiti (risultati sopra); resta causRCA come esperimento compatto e
 controllato. Rilevare uno stato anomalo non equivale a prevedere un guasto
 futuro; verificare licenze e disponibilità prima di usare o ridistribuire dati.
 
