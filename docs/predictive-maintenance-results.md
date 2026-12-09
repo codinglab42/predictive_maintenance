@@ -392,8 +392,8 @@ opened. Isolation Forest means over seeds 42–46; the z-score is deterministic.
 Reading, by the rule fixed beforehand:
 
 - **Farm B (primary): no detection at all.** Neither detector raised a day-long alarm in any
-  of the 6 anomaly events (the forest had a single episode, in one dataset and one seed,
-  outside its event), and none in the 9 normal datasets. The detectors were quiet, not
+  of the 6 anomaly events (the forest had a single day-long episode in the anomaly dataset 27, in
+  all five seeds, but ending before the labelled event window), and none in the 9 normal datasets. The detectors were quiet, not
   noisy: the 99th-percentile out-of-fold threshold, with one day of smoothing, is above
   every smoothed prediction score. The dataset-level AUC of the z-score (0.78) shows the
   maximum score of anomaly datasets tends to be higher than that of normal ones, but with
