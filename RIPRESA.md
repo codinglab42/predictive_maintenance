@@ -145,7 +145,11 @@ sempre nuove directory di output. I risultati C-MAPSS e IMS sono esplorativi
   riservato come conferma): farm B nessuna rilevazione (0/6 anomalie, 0/9 falsi allarmi,
   nessuna abilita); farm A la baseline status da sola prende 12/12 (AUC 1.0) e i detector
   non sono accreditati. Licenza CC BY-SA 4.0. Output in `data/processed/evaluation/care-anomaly`.
-- Poi: causRCA, eventuale protocollo 2 CARE (soglia meno conservativa, da valutare su farm C) (vedi sezione dataset sotto).
+- **CARE protocollo 2** (sez. 9.2, soglia 0.95, un run, output `care-anomaly-v2`): farm C (58 dataset,
+  conferma) z-score AUC 0.82, TPR 0.63, FPR 0.19 = prova positiva ma NON accreditata perche la baseline
+  status fa AUC 0.91; forest AUC 0.80, inconcludente. Farm C ora usata. Prossimo: modello condizioni
+  operative (protocollo 3, solo se si trova un nuovo set di conferma), causRCA, bump versione motore 4.5.0.
+- Poi: causRCA (vedi sezione dataset sotto).
 - Rilevare uno stato anomalo non equivale a prevedere un guasto futuro;
   verificare licenze e disponibilità prima di usare o ridistribuire dati.
 

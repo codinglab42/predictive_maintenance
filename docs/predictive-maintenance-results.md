@@ -419,3 +419,39 @@ intended replication. Nothing was tuned: the protocol parameters (99th percentil
 smoothing and episodes, five blocks, 56 and 42 average-only features) are the ones fixed
 beforehand. A less conservative threshold or an operating-condition model would be a
 new numbered protocol evaluated on farm C, not a tweak of this run.
+
+### CARE to Compare, protocol 2 (95th-percentile threshold, farm C replication)
+
+Protocol section 9.2, one run, no tuning; single change from protocol 1: threshold
+quantile 0.99 to 0.95. Output: `data/processed/evaluation/care-anomaly-v2`. Farms B and A
+are exploratory (not independent); the verdict is read on farm C (27 anomaly and 31 normal
+datasets, 22 assets, so datasets of the same turbine are not independent).
+
+| Farm | Detector | AUC | TPR | FPR | Alarm-row ratio (anomaly / normal) | Verdict |
+|---|---|---|---|---|---|---|
+| B (exploratory) | z-score | 0.778 | 0.50 | 0.00 | 0.026 / 0.003 | inconclusive |
+| B (exploratory) | Isolation Forest | 0.696 | 0.17 | 0.13 | 0.014 / 0.017 | inconclusive |
+| A (exploratory) | z-score | 0.517 | 0.25 | 0.00 | 0.144 / 0.005 | no skill |
+| A (exploratory) | Isolation Forest | 0.647 | 0.20 | 0.00 | 0.067 / 0.002 | no skill |
+| A | status baseline | 1.000 | 1.00 | 0.00 | 0.823 / 0.000 | - |
+| **C (confirmation)** | z-score | 0.821 | 0.63 | 0.19 | 0.390 / 0.059 | positive evidence, **not credited** |
+| **C (confirmation)** | Isolation Forest | 0.801 | 0.50 | 0.17 | 0.167 / 0.037 | inconclusive, not credited |
+| C | status baseline | 0.910 | 0.52 | 0.03 | 0.172 / 0.009 | - |
+
+- The lower threshold made the detectors alarm in farm B (z-score TPR 0 to 0.5 with no
+  false alarm), but the dataset-level AUC is unchanged by construction.
+- On farm C the z-score passes the pre-fixed thresholds (AUC at least 0.8, TPR at least
+  0.5, FPR at most 0.2, ratio at least 5 with 6.6) but its AUC is below the status
+  baseline's (0.91), so by the rule fixed in advance it is **not credited**. The forest
+  does not meet the TPR/ratio criteria and is inconclusive.
+- The FPR of the z-score (0.194) is just under the limit of 0.2; a single dataset more
+  with a false alarm would have crossed it.
+- Status leakage is present in farm C as well (status alone: AUC 0.91), so most of what
+  the detectors see may be the turbine being stopped or serviced rather than a developing
+  fault; no analysis separating the two was fixed in advance for farm C, so none is
+  claimed.
+
+Limits: the threshold quantile was chosen after seeing farm B's protocol 1 result; datasets
+of the same asset are not independent; operating conditions are not modelled; the
+labelled windows are logbook-derived. A condition-aware model would be a separate new
+protocol, and farm C is now used up as a confirmation set for this configuration.
