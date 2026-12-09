@@ -48,18 +48,21 @@ def excluded_sensors(farm_directory):
 
 
 def load_dataset(path, excluded):
+    # Streams the file keeping only the needed columns: farm C files are ~300 MB each.
     with Path(path).open(newline="", encoding="utf-8") as stream:
         reader = csv.reader(stream, delimiter=";")
         header = next(reader)
-        rows = list(reader)
-    index = {name: i for i, name in enumerate(header)}
-    columns = [i for i, name in enumerate(header)
-               if name.endswith("_avg") and name[:-4] not in excluded]
-    values = np.array([[float(r[i]) if r[i] != "" else np.nan for i in columns] for r in rows])
-    ids = np.array([int(r[index["id"]]) for r in rows])
+        index = {name: i for i, name in enumerate(header)}
+        columns = [i for i, name in enumerate(header)
+                   if name.endswith("_avg") and name[:-4] not in excluded]
+        values, ids, status, train = [], [], [], []
+        for r in reader:
+            values.append([float(r[i]) if r[i] != "" else np.nan for i in columns])
+            ids.append(int(r[index["id"]]))
+            status.append(int(float(r[index["status_type_id"]])))
+            train.append(r[index["train_test"]] == "train")
+    values, ids, status, train = np.array(values), np.array(ids), np.array(status), np.array(train)
     order = np.argsort(ids, kind="stable")
-    status = np.array([int(float(r[index["status_type_id"]])) for r in rows])
-    train = np.array([r[index["train_test"]] == "train" for r in rows])
     return {"ids": ids[order], "values": values[order], "status": status[order],
             "train": train[order], "names": [header[i] for i in columns]}
 
@@ -119,8 +122,8 @@ def dataset_outcome(smoothed, ids, status, threshold, event):
         "prediction_rows": int(len(ids))}
 
 
-def oof_threshold(features, normal_mask, scorer):
-    """99th percentile of smoothed out-of-fold scores of normal-status training rows."""
+def oof_threshold(features, normal_mask, scorer, quantile=THRESHOLD_QUANTILE):
+    """Quantile (0.99 in protocol 1) of smoothed out-of-fold scores of normal-status training rows."""
     block = block_of_rows(normal_mask)
     scores = np.full(len(features), np.nan)
     for k in range(BLOCKS):
@@ -129,7 +132,7 @@ def oof_threshold(features, normal_mask, scorer):
         scores[held_out] = scorer(features[fitted], features[held_out])
     smoothed = trailing_mean(scores)
     usable = normal_mask & ~np.isnan(smoothed)
-    return float(np.quantile(smoothed[usable], THRESHOLD_QUANTILE))
+    return float(np.quantile(smoothed[usable], quantile))
 
 
 def prepare_features(data):
@@ -142,7 +145,7 @@ def prepare_features(data):
     return (filled[:, keep], normal, float(np.isnan(values).mean()), int(keep.sum()))
 
 
-def score_dataset(data, seeds):
+def score_dataset(data, seeds, quantile=THRESHOLD_QUANTILE):
     """Per detector (and seed) smoothed prediction scores, threshold and training diagnostics."""
     features, normal, nan_share, n_features = prepare_features(data)
     training = data["train"]
@@ -151,12 +154,12 @@ def score_dataset(data, seeds):
     prediction = ~training
     results = {"z_score": {}, "isolation_forest": {}}
     results["z_score"][None] = (trailing_mean(z_scores(features[normal], features[prediction])),
-                                oof_threshold(train_features, train_normal, z_scores))
+                                oof_threshold(train_features, train_normal, z_scores, quantile))
     for seed in seeds:
         forest = lambda fit, x, s=seed: fit_and_score(fit, x, s)["isolation_forest"]
         results["isolation_forest"][seed] = (
             trailing_mean(fit_and_score(features[normal], features[prediction], seed)["isolation_forest"]),
-            oof_threshold(train_features, train_normal, forest))
+            oof_threshold(train_features, train_normal, forest, quantile))
     return results, {"features": n_features, "nan_share": nan_share,
                      "train_normal_rows": int(normal.sum()), "prediction_rows": int(prediction.sum())}
 
@@ -227,7 +230,10 @@ def summarise_farm(per_seed_metrics, status_metrics=None):
     return summary
 
 
-def run_farm(letter, data_dir, output_dir, seeds):
+STATUS_FARMS = ("A", "C")
+
+
+def run_farm(letter, data_dir, output_dir, seeds, quantile=THRESHOLD_QUANTILE):
     directory = Path(data_dir) / FARM_DIRECTORIES[letter]
     events = load_event_table(directory)
     excluded = excluded_sensors(directory)
@@ -235,7 +241,7 @@ def run_farm(letter, data_dir, output_dir, seeds):
     diagnostics = {}
     for event_id, event in sorted(events.items()):
         data = load_dataset(directory / "datasets" / f"{event_id}.csv", excluded)
-        scores, diagnostics[str(event_id)] = score_dataset(data, seeds)
+        scores, diagnostics[str(event_id)] = score_dataset(data, seeds, quantile)
         prediction = ~data["train"]
         ids, status = data["ids"][prediction], data["status"][prediction]
         smoothed, threshold = scores["z_score"][None]
@@ -251,12 +257,12 @@ def run_farm(letter, data_dir, output_dir, seeds):
     metrics = {"z_score": {None: farm_metrics(outcomes["z_score"], labels)},
                "isolation_forest": {s: farm_metrics(outcomes["isolation_forest"][s], labels)
                                     for s in seeds}}
-    status_metrics = farm_metrics(outcomes["status"], labels) if letter == "A" else None
+    status_metrics = farm_metrics(outcomes["status"], labels) if letter in STATUS_FARMS else None
     farm_summary = summarise_farm(metrics, status_metrics)
     report = {"farm": letter, "summary": farm_summary, "status_baseline": status_metrics,
               "outcomes": {"z_score": outcomes["z_score"],
                            "isolation_forest": {str(s): o for s, o in outcomes["isolation_forest"].items()},
-                           "status": outcomes["status"] if letter == "A" else None},
+                           "status": outcomes["status"] if letter in STATUS_FARMS else None},
               "dataset_diagnostics": diagnostics,
               "assets": {str(k): v["asset"] for k, v in events.items()}}
     with (output_dir / f"farm-{letter}.json").open("x", encoding="utf-8") as stream:
@@ -265,13 +271,14 @@ def run_farm(letter, data_dir, output_dir, seeds):
     return farm_summary, status_metrics
 
 
-def run(data_dir, output_dir, farms, seeds):
+def run(data_dir, output_dir, farms, seeds, quantile=THRESHOLD_QUANTILE):
     if not seeds or len(set(seeds)) != len(seeds) or any(seed < 0 for seed in seeds):
         raise ValueError("Seeds must be distinct nonnegative integers")
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=False)
     binding = Path(ml.__file__).resolve()
-    summary = {"seeds": seeds, "farms": {}, "protocol": "sections 9 and 9.1",
+    summary = {"seeds": seeds, "farms": {}, "threshold_quantile": quantile,
+               "protocol": "sections 9 and 9.1" if quantile == THRESHOLD_QUANTILE else "section 9.2",
                "metadata": {"script_sha256": file_hash(Path(__file__)),
                             "git_revision": git_output("rev-parse", "HEAD"),
                             "git_status": git_output("status", "--short"),
@@ -280,7 +287,7 @@ def run(data_dir, output_dir, farms, seeds):
                             "binding_sha256": file_hash(binding), "binding_path": str(binding),
                             "build": build_metadata(binding)}}
     for letter in farms:
-        farm_summary, status_metrics = run_farm(letter, data_dir, output_dir, seeds)
+        farm_summary, status_metrics = run_farm(letter, data_dir, output_dir, seeds, quantile)
         summary["farms"][letter] = {"detectors": {
             name: {k: v for k, v in d.items() if k != "per_seed"} for name, d in farm_summary.items()},
             "status_baseline": status_metrics}
@@ -295,10 +302,11 @@ def main():
     parser.add_argument("--data-dir", type=Path,
                         default=Path("/mnt/shared/predictive-maintenance/raw/care/CARE_To_Compare"))
     parser.add_argument("--output-dir", type=Path, required=True)
-    parser.add_argument("--farms", nargs="+", choices=("A", "B"), default=["B", "A"])
+    parser.add_argument("--farms", nargs="+", choices=("A", "B", "C"), default=["B", "A"])
     parser.add_argument("--seeds", type=int, nargs="+", default=[42, 43, 44, 45, 46])
+    parser.add_argument("--threshold-quantile", type=float, default=THRESHOLD_QUANTILE)
     args = parser.parse_args()
-    run(args.data_dir, args.output_dir, args.farms, args.seeds)
+    run(args.data_dir, args.output_dir, args.farms, args.seeds, args.threshold_quantile)
     print(f"Results written to {args.output_dir}")
 
 
