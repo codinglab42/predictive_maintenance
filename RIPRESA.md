@@ -1,6 +1,6 @@
 # Ripresa: manutenzione predittiva
 
-## Stato corrente — 7 dicembre 2026
+## Stato corrente — 9 dicembre 2026
 
 La pipeline principale usa il dataset NASA IMS Bearing; FEMTO/PRONOSTIA resta
 disponibile come percorso secondario. Il progetto e i modelli sono
@@ -41,7 +41,7 @@ allarmi o sostituzioni in un impianto reale.
 
 ### Integrazione e verifiche
 
-- La libreria sorella `machineLearning` è alla versione 4.4.0 e include
+- La libreria sorella `machineLearning` è alla versione 4.5.0 e include `IsolationForest`,
   `RandomForestClassifier` con training parallelo e stime OOB. Il loader cerca
   prima `machineLearning/build-dev/` e poi `build/`, per preferire la build
   locale aggiornata. Usare Python 3.11: i binding compilati per CPython 3.11
@@ -148,7 +148,7 @@ sempre nuove directory di output. I risultati C-MAPSS e IMS sono esplorativi
 - **CARE protocollo 2** (sez. 9.2, soglia 0.95, un run, output `care-anomaly-v2`): farm C (58 dataset,
   conferma) z-score AUC 0.82, TPR 0.63, FPR 0.19 = prova positiva ma NON accreditata perche la baseline
   status fa AUC 0.91; forest AUC 0.80, inconcludente. Farm C ora usata. Prossimo: modello condizioni
-  operative (protocollo 3, solo se si trova un nuovo set di conferma), causRCA, bump versione motore 4.5.0.
+  operative (protocollo 3, solo se si trova un nuovo set di conferma), causRCA.
 - Poi: causRCA (vedi sezione dataset sotto).
 - Rilevare uno stato anomalo non equivale a prevedere un guasto futuro;
   verificare licenze e disponibilità prima di usare o ridistribuire dati.
