@@ -90,6 +90,46 @@ class TestMetroPT3Anomaly(unittest.TestCase):
         threshold = metro.select_threshold_v2(starts, scores, zones, budget=1e9, duty=0.05)
         self.assertEqual(threshold, 95.0)
 
+    def test_v3_features_rates_and_reference_has_no_future(self):
+        n = metro.ANALOG, metro.DIGITAL
+        columns = len(n[0]) + len(n[1])
+        timestamps = np.arange(360) * 10
+        values = np.zeros((360, columns))
+        tp3 = values[:, metro.ANALOG.index("TP3")]
+        loaded = values[:, len(metro.ANALOG) + metro.DIGITAL.index("DV_eletric")]
+        current = values[:, metro.ANALOG.index("Motor_current")]
+        values[:, metro.ANALOG.index("Oil_temperature")] = 50.0
+        loaded[120:240] = 1.0
+        current[120:240] = 7.0
+        tp3[:] = 9.0
+        tp3[120:240] = 9.0 + np.arange(120) * 0.01
+        starts, features, counts = metro.make_windows_v3(timestamps, values)
+        row = dict(zip(metro.V3_FEATURES, features[0]))
+        self.assertEqual(starts.tolist(), [0])
+        self.assertAlmostEqual(row["loaded_fraction"], 1 / 3)
+        self.assertAlmostEqual(row["motor_on_fraction"], 1 / 3)
+        self.assertAlmostEqual(row["load_cycles_per_hour"], 1.0)
+        self.assertAlmostEqual(row["motor_current_when_on"], 7.0)
+        self.assertAlmostEqual(row["TP3_change_per_hour_loaded"], 0.001 * 3600)
+        self.assertAlmostEqual(row["TP3_change_per_hour_motor_off"], 0.0)
+        values[:, metro.ANALOG.index("Motor_current")] = 7.0
+        self.assertTrue(np.isnan(metro.make_windows_v3(timestamps, values)[1][0, 6]))
+        hours = np.arange(0, 200) * 3600
+        zones = np.array(["healthy"] * 200, dtype=object)
+        mask = metro.reference_mask(hours, zones, 100 * 3600)
+        self.assertEqual((int(hours[mask].min()), int(hours[mask].max())), (0, 99 * 3600))
+
+    def test_chance_rate_and_informative_rule(self):
+        hours = np.arange(0, 100) * 3600
+        zones = np.array(["healthy"] * 100, dtype=object)
+        rate = metro.chance_detection_rate(hours, zones, [50 * 3600], 3600)
+        self.assertGreater(rate, 0.0)
+        self.assertLess(rate, 0.1)
+        good = {"above_threshold_fraction_healthy": 0.01, "event_to_healthy_alarm_ratio": 6.0,
+                "detected": 1, "false_alarms_per_healthy_day": 0.2}
+        self.assertTrue(metro.informative_v3(good))
+        self.assertFalse(metro.informative_v3({**good, "event_to_healthy_alarm_ratio": 4.0}))
+
 
 if __name__ == "__main__":
     unittest.main()

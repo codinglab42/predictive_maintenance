@@ -174,3 +174,36 @@ cycle variation; the reported windows are approximate; cycle-level rather than
 10-minute features may be needed. Only two events per split, so this is not
 evidence that the method fails on other equipment.
 
+### MetroPT-3, protocol 3 (cycle-aware hourly features, rolling reference)
+
+Run on 9 December 2026 (output `data/processed/evaluation/metropt3-anomaly-v3`) following
+[section 7.2](./evaluation-protocol.md#72-protocol-3-proposal-not-yet-run-cycle-aware-features-and-rolling-reference),
+implemented exactly as defined and not tuned. As with protocol 2, the test events had already
+been seen, so this is not an independent confirmation. All 977 validation and 1,758 test
+windows were scored (21 weekly blocks, 707–1,112 reference windows each); 15% and 9% were
+partly imputed (no qualifying rows for a rate or current).
+
+| Split | Method | Events detected | False starts per healthy day | Healthy windows in alarm | Event / healthy alarm ratio |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Validation | z-score | 1/2 | 0.031 | 1.9% | 10.3 |
+| Validation | Isolation Forest | 0/2 in all seeds | 0.031–0.062 | 1.9% | 0–0.7 |
+| Test | z-score | 0/2 | 0.031 | 4.6% | 0.2 |
+| Test | Isolation Forest | 1/2 in 4 seeds, 0/2 in 1 | 0.015–0.031 | 4.2–4.5% | 0.3–0.8 |
+
+By the rule fixed beforehand (healthy alarm fraction at most 5%, event/healthy
+ratio at least 5, at least one test event detected, at most 1 false start per day) the
+result is **not informative** for the z-score and for every Isolation Forest seed. The
+alarm budget holds, but the ratio is below 1: windows near reported failures are
+in alarm no more often than healthy ones, and the share in alarm on test (4–5%) is
+more than double that on validation (1.9%), so the reference still does not follow
+the changes. The only detection is report 4 by the forest in four seeds, 4.5 h after
+the report start; the chance reference for a random interval of the detection-zone
+length is 1.6–3.1% (report 4), so this is a single event slightly above chance and is
+not evidence of separation. The z-score does not detect it.
+
+Across the three protocols, neither a window-level Isolation Forest nor a
+simple z-score separates the four reported air-leak periods of MetroPT-3 from normal
+operation in a way that survives an alarm-time budget. The company windows are
+approximate and only four exist, so this does not show the method is unsuitable
+elsewhere, but further feature iteration on this test period would be overfitting.
+

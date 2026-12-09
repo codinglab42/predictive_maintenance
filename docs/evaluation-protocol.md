@@ -490,7 +490,7 @@ python scripts/benchmark_metropt3_anomaly.py --protocol 2 \
 
 ### 7.2 Protocol 3 (proposal, not yet run): cycle-aware features and rolling reference
 
-Status: **defined, not implemented or run.** Written after protocols 1 and 2 had
+Status: **implemented and run on 9 December 2026; see the results document.** Written after protocols 1 and 2 had
 been evaluated on the same test events (reports 3 and 4), so it cannot be an
 untouched confirmation; the choices below come from the physics of an air leak
 (more loaded time, shorter unloaded intervals, faster pressure decay when off,
@@ -528,7 +528,8 @@ running. If any needs changing, write protocol 4 and keep this record.
   healthy day, healthy and event alarm fractions and their ratio, scored-window
   coverage, imputation share, and a chance reference: the share of randomly
   placed healthy test intervals with the same length as each report window that
-  contain a confirmation.
+  contain a confirmation (a second reference using the report window plus the 24 h
+  lead was added at implementation time, as it matches the detection zone).
 - **Informative only if all hold on test**, for the z-score and for the
   forest in every seed separately: healthy alarm fraction at most 5%; event/healthy
   alarm ratio at least 5; at least one of the two test events detected; false starts

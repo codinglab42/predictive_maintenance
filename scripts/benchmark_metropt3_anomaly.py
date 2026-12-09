@@ -23,6 +23,18 @@ ALARM_DUTY_BUDGET = 0.02
 COOLDOWN_SECONDS = 6 * 3600
 MIN_STATE_WINDOWS = 200
 STATES = ("off", "offloaded", "loaded")
+V3_WINDOW = 3600
+V3_MIN_ROWS = 288
+V3_CONFIRM = 2
+V3_BLOCK_SECONDS = 7 * 86400
+V3_REFERENCE_SECONDS = 56 * 86400
+V3_MIN_REFERENCE = 500
+V3_MAX_PAIR_GAP = 15
+V3_FEATURES = (
+    "loaded_fraction", "motor_on_fraction", "load_cycles_per_hour", "TP3_mean", "TP3_min",
+    "TP3_max", "TP3_change_per_hour_motor_off", "TP3_change_per_hour_loaded",
+    "motor_current_when_on", "oil_temperature_mean",
+)
 ANALOG = ("TP2", "TP3", "H1", "DV_pressure", "Reservoirs", "Oil_temperature", "Motor_current")
 DIGITAL = ("COMP", "DV_eletric", "Towers", "MPG", "LPS", "Pressure_switch", "Oil_level",
            "Caudal_impulses")
@@ -117,13 +129,14 @@ def alarm_episodes(starts, scores, threshold, window=WINDOW_SECONDS, confirm=CON
     return confirmed
 
 
-def alarm_metrics(starts, scores, zones, threshold, events=EVENTS, window=WINDOW_SECONDS, cooldown=0):
+def alarm_metrics(starts, scores, zones, threshold, events=EVENTS, window=WINDOW_SECONDS, cooldown=0,
+                  confirm=CONFIRM):
     starts = np.asarray(starts, dtype=np.int64)
     zones = np.asarray(zones, dtype=object)
     lo, hi = (int(starts.min()), int(starts.max()) + window) if len(starts) else (0, 0)
     in_range = [event for event in events
                 if event[2] >= lo and event[1] - LEAD_SECONDS < hi]
-    indices = alarm_episodes(starts, scores, threshold, window, cooldown=cooldown)
+    indices = alarm_episodes(starts, scores, threshold, window, confirm=confirm, cooldown=cooldown)
     confirmations = (starts[indices] + window).tolist()
     false_starts = [t for t, i in zip(confirmations, indices) if zones[i] == "healthy"]
     per_event = []
@@ -261,7 +274,8 @@ def operating_states(starts, features):
 
 
 def select_threshold_v2(starts, scores, zones, budget=FALSE_STARTS_PER_HEALTHY_DAY,
-                        duty=ALARM_DUTY_BUDGET, cooldown=COOLDOWN_SECONDS):
+                        duty=ALARM_DUTY_BUDGET, cooldown=COOLDOWN_SECONDS, window=WINDOW_SECONDS,
+                        confirm=CONFIRM):
     """Lowest threshold meeting both the healthy alarm-time and false-start budgets."""
     scores = np.asarray(scores, dtype=float)
     zones = np.asarray(zones, dtype=object)
@@ -270,11 +284,12 @@ def select_threshold_v2(starts, scores, zones, budget=FALSE_STARTS_PER_HEALTHY_D
     healthy = np.sort(scores[zones == "healthy"])
     if not len(healthy):
         raise ValueError("Validation has no healthy windows")
-    days = len(healthy) * WINDOW_SECONDS / 86400
+    days = len(healthy) * window / 86400
     candidates = np.r_[np.unique(scores), np.nextafter(np.max(scores), np.inf)]
     above = len(healthy) - np.searchsorted(healthy, candidates, side="left")
     for threshold in candidates[above <= duty * len(healthy)]:
-        metrics = alarm_metrics(starts, scores, zones, float(threshold), events=(), cooldown=cooldown)
+        metrics = alarm_metrics(starts, scores, zones, float(threshold), events=(), window=window,
+                                cooldown=cooldown, confirm=confirm)
         if metrics["false_alarm_starts"] <= budget * days:
             return float(threshold)
     raise ValueError("No validation threshold satisfies the budgets")
@@ -375,6 +390,200 @@ def run_one_v2(output_dir, seed, starts, features, counts, data_hash, source):
     return report
 
 
+def make_windows_v3(timestamps, values, window=V3_WINDOW, min_rows=V3_MIN_ROWS):
+    """Hourly cycle-aware features; rate and current features are NaN when nothing qualifies."""
+    timestamps = np.asarray(timestamps, dtype=np.int64)
+    values = np.asarray(values, dtype=float)
+    if (values.ndim != 2 or values.shape[1] != len(ANALOG) + len(DIGITAL)
+            or len(timestamps) != len(values) or not len(values)
+            or not np.isfinite(values).all() or np.any(np.diff(timestamps) <= 0)):
+        raise ValueError("Timestamps must be strictly increasing and values finite and aligned")
+    tp3 = values[:, ANALOG.index("TP3")]
+    current = values[:, ANALOG.index("Motor_current")]
+    oil = values[:, ANALOG.index("Oil_temperature")]
+    loaded = values[:, len(ANALOG) + DIGITAL.index("DV_eletric")] > 0.5
+    on = current >= 1.0
+    bins = timestamps // window
+    unique, first, counts = np.unique(bins, return_index=True, return_counts=True)
+    same = np.r_[False, bins[1:] == bins[:-1]]
+    pair = same & (np.r_[0, np.diff(timestamps)] <= V3_MAX_PAIR_GAP)
+    previous = lambda x: np.r_[x[:1], x[:-1]]
+    delta = np.r_[0.0, np.diff(tp3)]
+    gap = np.r_[0.0, np.diff(timestamps)].astype(float)
+    off_pair = pair & ~on & ~previous(on)
+    loaded_pair = pair & loaded & previous(loaded)
+    total = lambda x: np.add.reduceat(x.astype(float), first)
+    rate = lambda mask: np.divide(total(np.where(mask, delta, 0.0)) * 3600.0,
+                                  total(np.where(mask, gap, 0.0)),
+                                  out=np.full(len(first), np.nan), where=total(np.where(mask, gap, 0.0)) > 0)
+    on_rows = total(on)
+    features = np.column_stack([
+        total(loaded) / counts, on_rows / counts,
+        total(same & loaded & ~previous(loaded)) * (3600.0 / window),
+        total(tp3) / counts, np.minimum.reduceat(tp3, first), np.maximum.reduceat(tp3, first),
+        rate(off_pair), rate(loaded_pair),
+        np.divide(total(np.where(on, current, 0.0)), on_rows, out=np.full(len(first), np.nan),
+                  where=on_rows > 0),
+        total(oil) / counts,
+    ])
+    keep = counts >= min_rows
+    return unique[keep] * window, features[keep], counts[keep]
+
+
+def reference_mask(starts, zones, block_start, reference=V3_REFERENCE_SECONDS, window=V3_WINDOW):
+    """Healthy windows that ended before the block, within the reference span."""
+    starts = np.asarray(starts, dtype=np.int64)
+    return ((starts + window <= block_start) & (starts >= block_start - reference)
+            & (np.asarray(zones, dtype=object) == "healthy"))
+
+
+def rolling_scores(starts, features, zones, seed, first_block=TRAIN_END):
+    """Score windows from first_block on, one block at a time, from past healthy windows only."""
+    z = np.full(len(starts), np.nan)
+    forest_scores = np.full(len(starts), np.nan)
+    imputed = np.zeros(len(starts), dtype=bool)
+    blocks = []
+    last = int(starts.max())
+    block_start = first_block
+    while block_start <= last:
+        target = (starts >= block_start) & (starts < block_start + V3_BLOCK_SECONDS)
+        reference = reference_mask(starts, zones, block_start)
+        info = {"block_start": int(block_start), "reference_windows": int(reference.sum()),
+                "target_windows": int(target.sum()), "scored": False}
+        if target.any() and reference.sum() >= V3_MIN_REFERENCE:
+            ref = features[reference]
+            fill = np.nan_to_num(np.nanmedian(ref, axis=0), nan=0.0)
+            ref = np.where(np.isnan(ref), fill, ref)
+            data = features[target]
+            imputed[target] = np.isnan(data).any(axis=1)
+            data = np.where(np.isnan(data), fill, data)
+            z[target], _ = z_scores(ref, data)
+            forest = ml.IsolationForest(n_estimators=100, random_state=seed, n_jobs=1)
+            forest.fit(np.ascontiguousarray(ref))
+            forest_scores[target] = forest.anomaly_score(np.ascontiguousarray(data))
+            info["scored"] = True
+        blocks.append(info)
+        block_start += V3_BLOCK_SECONDS
+    return z, forest_scores, imputed, blocks
+
+
+def chance_detection_rate(starts, zones, confirmations, duration, window=V3_WINDOW):
+    """Share of all-healthy intervals of the given length that contain a confirmation."""
+    starts = np.asarray(starts, dtype=np.int64)
+    healthy = np.asarray(zones, dtype=object) == "healthy"
+    confirmations = np.asarray(confirmations, dtype=np.int64)
+    hits = total = 0
+    for begin in range(int(starts.min()), int(starts.max()) + window, window):
+        end = begin + duration
+        covered = (starts + window > begin) & (starts < end)
+        if not covered.any() or not healthy[covered].all():
+            continue
+        total += 1
+        hits += bool(np.any((confirmations > begin) & (confirmations <= end + window)))
+    return hits / total if total else None
+
+
+def informative_v3(test):
+    return bool(test["above_threshold_fraction_healthy"] is not None
+                and test["above_threshold_fraction_healthy"] <= 0.05
+                and test["event_to_healthy_alarm_ratio"] is not None
+                and test["event_to_healthy_alarm_ratio"] >= 5
+                and test["detected"] >= 1
+                and test["false_alarms_per_healthy_day"] is not None
+                and test["false_alarms_per_healthy_day"] <= 1.0)
+
+
+def run_one_v3(output_dir, seed, starts, features, counts, data_hash, source):
+    splits, zones = label_windows(starts, window=V3_WINDOW)
+    z, forest_scores, imputed, blocks = rolling_scores(starts, features, zones, seed)
+    valid = np.isfinite(z) & np.isfinite(forest_scores)
+    report_methods = {}
+    kwargs = {"window": V3_WINDOW, "cooldown": COOLDOWN_SECONDS, "confirm": V3_CONFIRM}
+    for name, scores in (("z_score", z), ("isolation_forest", forest_scores)):
+        val = (splits == "validation") & valid
+        threshold = select_threshold_v2(starts[val], scores[val], zones[val],
+                                        window=V3_WINDOW, confirm=V3_CONFIRM)
+        results = {}
+        for split in ("validation", "test"):
+            index = (splits == split) & valid
+            results[split] = alarm_metrics(starts[index], scores[index], zones[index], threshold, **kwargs)
+        test = (splits == "test") & valid
+        indices = alarm_episodes(starts[test], scores[test], threshold, V3_WINDOW,
+                                 confirm=V3_CONFIRM, cooldown=COOLDOWN_SECONDS)
+        confirmations = starts[test][indices] + V3_WINDOW
+        chance = {}
+        for event, begin, end in EVENTS:
+            if begin >= VALIDATION_END:
+                chance[event] = {
+                    "report_window": chance_detection_rate(starts[test], zones[test], confirmations, end - begin),
+                    "detection_zone": chance_detection_rate(starts[test], zones[test], confirmations,
+                                                            end - begin + LEAD_SECONDS),
+                }
+        report_methods[name] = {"threshold": threshold, "results": results,
+                                "chance_detection_rate_test": chance,
+                                "informative": informative_v3(results["test"])}
+    report_methods["no_alarm"] = {"threshold": None, "results": {
+        split: alarm_metrics(starts[(splits == split) & valid], z[(splits == split) & valid],
+                             zones[(splits == split) & valid], None, window=V3_WINDOW)
+        for split in ("validation", "test")}}
+    coverage = {split: {"windows": int(np.sum(splits == split)),
+                        "scored": int(np.sum((splits == split) & valid)),
+                        "imputed": int(np.sum((splits == split) & valid & imputed))}
+                for split in ("validation", "test")}
+    binding = Path(ml.__file__).resolve()
+    report = {
+        "protocol": 3, "seed": seed,
+        "scope": "real compressor data with company failure reports; not verified onsets",
+        "window": {"seconds": V3_WINDOW, "min_rows": V3_MIN_ROWS, "confirm_windows": V3_CONFIRM},
+        "features": list(V3_FEATURES),
+        "rolling_reference": {"block_days": V3_BLOCK_SECONDS // 86400,
+                              "reference_days": V3_REFERENCE_SECONDS // 86400,
+                              "min_reference_windows": V3_MIN_REFERENCE, "blocks": blocks},
+        "coverage": coverage,
+        "events": [{"event": n, "start": int(b), "end": int(e)} for n, b, e in EVENTS],
+        "event_detection_zone": f"[start - {LEAD_SECONDS // 3600} h, end]",
+        "excluded_after_event_hours": POST_SECONDS // 3600,
+        "splits": {"train_before": TRAIN_END, "validation_before": VALIDATION_END},
+        "budgets": {"healthy_alarm_window_fraction": ALARM_DUTY_BUDGET,
+                    "false_starts_per_healthy_day": FALSE_STARTS_PER_HEALTHY_DAY,
+                    "cooldown_hours": COOLDOWN_SECONDS // 3600},
+        "selection": "lowest validation threshold meeting both budgets; event labels are not used",
+        "isolation_forest": {"n_estimators": 100, "max_samples": "auto",
+                             "random_state": seed, "n_jobs": 1},
+        "methods": report_methods,
+        "limitations": [
+            "Dataset is unlabeled; four company failure windows are approximate and report numbering "
+            "and maintenance dates are ambiguous.",
+            "Only two events lie in validation and two in test; recall is not a robust estimate.",
+            "Protocol 3 was written after protocols 1 and 2 were evaluated on the same test events.",
+            "Rolling references can absorb slow degradation or unreported faults as normal.",
+        ],
+        "data": {"source": source, "sha256": data_hash},
+        "environment": {
+            "git_revision": git_output("rev-parse", "HEAD"), "git_status": git_output("status", "--short"),
+            "engine_repository": engine_metadata(), "script_sha256": file_hash(Path(__file__)),
+            "python": sys.version, "numpy": np.__version__, "platform": platform.platform(),
+            "binding_sha256": file_hash(binding), "binding_path": str(binding),
+            "build": build_metadata(binding),
+        },
+    }
+    output_dir.mkdir(parents=True, exist_ok=False)
+    with (output_dir / "windows.csv").open("x", encoding="utf-8", newline="") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(["window_start", "rows", "split", "zone", "imputed", "z_score",
+                         "isolation_forest_score", *V3_FEATURES])
+        for index in range(len(starts)):
+            writer.writerow([int(starts[index]), int(counts[index]), splits[index], zones[index],
+                             int(imputed[index]),
+                             float(z[index]) if valid[index] else "",
+                             float(forest_scores[index]) if valid[index] else "",
+                             *[float(v) if np.isfinite(v) else "" for v in features[index]]])
+    with (output_dir / "report.json").open("x", encoding="utf-8") as stream:
+        json.dump(report, stream, indent=2, allow_nan=False)
+        stream.write("\n")
+    return report
+
+
 def run(data_path, output_dir, seeds, protocol=1):
     if not seeds or len(set(seeds)) != len(seeds) or any(seed < 0 for seed in seeds):
         raise ValueError("Seeds must be distinct nonnegative integers")
@@ -382,9 +591,9 @@ def run(data_path, output_dir, seeds, protocol=1):
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=False)
     timestamps, values = load_dataset(data_path)
-    starts, features, counts = make_windows(timestamps, values)
+    starts, features, counts = (make_windows_v3 if protocol == 3 else make_windows)(timestamps, values)
     data_hash = file_hash(data_path)
-    run_seed = run_one_v2 if protocol == 2 else run_one
+    run_seed = {1: run_one, 2: run_one_v2, 3: run_one_v3}[protocol]
     runs = [run_seed(output_dir / f"seed-{seed}", seed, starts, features, counts, data_hash,
                     data_path.name) for seed in seeds]
     summary = {"seeds": seeds, "limitations": runs[0]["limitations"], "methods": {}}
@@ -407,7 +616,7 @@ def main():
     parser.add_argument("--data-file", type=Path, default=Path(
         "/mnt/shared/predictive-maintenance/raw/metropt3/MetroPT3(AirCompressor).csv"))
     parser.add_argument("--output-dir", type=Path, required=True)
-    parser.add_argument("--protocol", type=int, choices=(1, 2), default=1)
+    parser.add_argument("--protocol", type=int, choices=(1, 2, 3), default=1)
     parser.add_argument("--seeds", type=int, nargs="+", default=[42, 43, 44, 45, 46])
     args = parser.parse_args()
     run(args.data_file, args.output_dir, args.seeds, args.protocol)

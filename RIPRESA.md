@@ -118,6 +118,11 @@ sempre nuove directory di output. I risultati C-MAPSS e IMS sono esplorativi
   parametri sul test già visto. Idee non testate: feature per ciclo, finestre
   più lunghe, rifit periodico; richiederebbero un nuovo protocollo e meglio un
   dataset con etichette più precise (Hydraulic Systems, CARE).
+  Protocollo 3 (sezione 7.2: finestre orarie con feature di ciclo, riferimento
+  mobile di 56 giorni, `--protocol 3`) eseguito: non informativo (rapporto
+  evento/sano < 1; 1 evento su 2 rilevato da IF in 4 seed su 5, vicino al caso).
+  Conclusione: smettere di iterare su MetroPT-3 sullo stesso test; passare a
+  Hydraulic Systems o CARE.
 - Poi: Hydraulic Systems, CARE, causRCA (vedi sezione dataset sotto).
 - Rilevare uno stato anomalo non equivale a prevedere un guasto futuro;
   verificare licenze e disponibilità prima di usare o ridistribuire dati.
