@@ -487,3 +487,57 @@ seeds and event rules as above, with these changes:
 python scripts/benchmark_metropt3_anomaly.py --protocol 2 \
   --output-dir data/processed/evaluation/metropt3-anomaly-v2 --seeds 42 43 44 45 46
 ```
+
+### 7.2 Protocol 3 (proposal, not yet run): cycle-aware features and rolling reference
+
+Status: **defined, not implemented or run.** Written after protocols 1 and 2 had
+been evaluated on the same test events (reports 3 and 4), so it cannot be an
+untouched confirmation; the choices below come from the physics of an air leak
+(more loaded time, shorter unloaded intervals, faster pressure decay when off,
+slower pressure rise when loaded) and from the failure of protocol 2, not from
+inspecting test scores. Parameters are fixed here and will not be tuned after
+running. If any needs changing, write protocol 4 and keep this record.
+
+- **Why protocol 2 is not enough:** 10-minute windows split compressor cycles
+  arbitrarily and state conditioning removes the duty-cycle information in which
+  a leak should appear; February–April training also cannot follow seasonal drift.
+- **Windows:** non-overlapping 1-hour windows by timestamp, dropped below 288
+  samples (80% of nominal). Consecutive row pairs more than 15 s apart are not
+  used for rates. Zones, splits, events and exclusions as in protocol 1.
+- **Features (10):** loaded fraction (mean `DV_eletric`); motor-on fraction (share
+  of rows with motor current at least 1 A); load cycles per hour (0→1
+  transitions of `DV_eletric`); `TP3` mean, minimum and maximum; `TP3` change per
+  hour over row pairs with the motor off; `TP3` change per hour over row pairs
+  with `DV_eletric` active; mean motor current while on; mean oil temperature. A
+  rate or current with no qualifying rows in a window is imputed with the median
+  of the same feature over the reference windows, and the window is flagged.
+- **Rolling reference (no leakage):** validation and test are scored in 7-day
+  blocks starting on 10 Apr. For a block, z-score statistics (maximum absolute
+  z over features with nonzero variance) and an `IsolationForest` (100 trees,
+  automatic subsampling, run seed, one worker) are fitted only on healthy-zone
+  windows in the 56 days before the block start. A block with fewer than 500
+  reference windows is not scored and its coverage is reported. No state
+  conditioning: duty-cycle features carry that information.
+- **Alarm and threshold:** an episode is confirmed by **2** consecutive contiguous
+  windows at or above the threshold, with a 6 h cooldown. One threshold chosen on
+  validation, lowest value such that at most 2% of healthy validation windows are in
+  alarm and false starts stay at or below 0.5 per healthy day. Event labels are not
+  used. Detection if confirmed from 24 h before a report start through its end;
+  excluded zones are ignored.
+- **Reported:** detections and hours from the report start, false starts per
+  healthy day, healthy and event alarm fractions and their ratio, scored-window
+  coverage, imputation share, and a chance reference: the share of randomly
+  placed healthy test intervals with the same length as each report window that
+  contain a confirmation.
+- **Informative only if all hold on test**, for the z-score and for the
+  forest in every seed separately: healthy alarm fraction at most 5%; event/healthy
+  alarm ratio at least 5; at least one of the two test events detected; false starts
+  at most 1 per healthy day. Otherwise report as not informative. A pass would
+  still rest on two events and a reused test period, so describe it as exploratory
+  evidence of separation, not validated detection.
+- **Seeds:** 42–46 (z-score is deterministic).
+
+```bash
+python scripts/benchmark_metropt3_anomaly.py --protocol 3 \
+  --output-dir data/processed/evaluation/metropt3-anomaly-v3 --seeds 42 43 44 45 46
+```
