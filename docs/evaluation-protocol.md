@@ -410,3 +410,48 @@ Keep its summaries separate from `gradual`. Both datasets use the same
 simplified failure schedule and feature construction, and neither represents
 real plant data. Results from these two synthetic scenarios are not industrial
 validation.
+
+## 7. MetroPT-3 anomaly detection (real compressor data)
+
+Fixed before any score was computed. MetroPT-3 (UCI, CC BY 4.0) holds 15
+sensor signals of a metro-train air compressor from 1 February to 1 September
+2020. It is unlabeled; only four company failure windows (air leaks) are
+published: 18 Apr 00:00–23:59, 29 May 23:30–30 May 06:00, 5 Jun 10:00–7 Jun
+14:30 and 15 Jul 14:30–19:00. The report table is ambiguous (duplicate numbering,
+maintenance dates that do not align with the rows), so these windows are
+approximate, not verified onsets. The documentation states both 1 Hz and 0.1 Hz;
+the timestamps are nominally 10 s apart but jittered (9–13 s) with 230 gaps
+longer than 10 minutes, the longest 48 h. The raw file is in
+`/mnt/shared/predictive-maintenance/raw/metropt3/` (archive checksum in
+the report).
+
+- **Windows:** non-overlapping 10-minute windows by timestamp, dropped when
+  fewer than 48 samples. Features: mean and standard deviation of the seven
+  analogue signals and mean of the eight digital signals (22 features), so the
+  duty cycle is part of the representation; no operating-state conditioning.
+- **Split by time, no leakage:** train before 10 Apr (fit only on healthy
+  windows), validation 10 Apr–3 Jun (reports 1 and 2), test from 3 Jun
+  (reports 3 and 4). Scores come from the training fit; there is no refit.
+- **Zones:** a window is *event* from 24 h before a report start through its end,
+  *excluded* for 72 h after the end (maintenance timing is uncertain), and
+  *healthy* otherwise. Healthy status is an assumption.
+- **Methods:** `IsolationForest` (100 trees, automatic subsampling, run seed,
+  one worker) on the 22 features; baseline maximum absolute training z-score
+  over features with nonzero training variance; no-alarm baseline.
+- **Alarm and threshold:** an episode is confirmed by three consecutive
+  contiguous windows at or above the threshold. The threshold is the lowest
+  validation value whose false episode starts in healthy windows do not exceed
+  **0.5 per healthy day**; event labels are not used for selection. A false start
+  is a confirmation in a healthy window; one from 24 h before a report start
+  through its end detects that event; episodes in excluded zones are ignored.
+  Report detected events, false starts per healthy day, hours from the report
+  start to the first alarm and the alarm-window fraction by month (seasonal
+  drift). The validation budget is not guaranteed on test.
+- **Limits:** two events per evaluation split, so recall is not a robust
+  estimate; training covers only Feb–early Apr; unreported degradation may be
+  counted as false alarms; a detected anomalous state is not a failure forecast.
+
+```bash
+python scripts/benchmark_metropt3_anomaly.py \
+  --output-dir data/processed/evaluation/metropt3-anomaly --seeds 42 43 44 45 46
+```

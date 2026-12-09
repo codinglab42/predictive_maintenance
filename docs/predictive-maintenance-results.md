@@ -110,3 +110,39 @@ rate and does not show an improvement. The unseen-asset scenario has only two
 events per seed, so its numbers carry almost no evidence. Results are
 synthetic, onsets and healthy training intervals are known by construction,
 and prediction steps are not physical time units.
+
+## MetroPT-3 anomaly detection (real compressor data)
+
+Run on 9 December 2026 (seeds 42–46, output `data/processed/evaluation/metropt3-anomaly-20261209`)
+following [section 7 of the protocol](./evaluation-protocol.md#7-metropt-3-anomaly-detection-real-compressor-data):
+10-minute windows, 22 features, training on 1 Feb–10 Apr, validation 10 Apr–3 Jun
+(reports 1 and 2), test from 3 Jun (reports 3 and 4), threshold chosen on
+validation for at most 0.5 false episode starts per healthy day. The dataset
+checksum and source hashes are in each report. The company failure windows are
+approximate, not verified onsets.
+
+| Split | Method | Events detected | False starts per healthy day | Healthy windows above threshold | Event windows above threshold |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Validation | z-score | 2/2 | 0.478 | 17% | 66% |
+| Validation | Isolation Forest | 2/2 (all seeds) | 0.478 | 21–25% | 68–70% |
+| Test | z-score | 2/2 | 0.471 | 33% | 62% |
+| Test | Isolation Forest | 2/2 (all seeds) | 0.65–1.64 | 19–25% | 74–77% |
+| Test | No alarm | 0/2 | 0 | 0% | 0% |
+
+Both methods detect all four reported events, but the result is **not
+evidence of useful detection**. The thresholds selected under the episode-start
+budget leave 17–33% of healthy windows in alarm: long continuous episodes count
+as few starts, so the budget is easy to meet while the detector is almost
+always alarming. With such coverage, detecting a window of hours is expected
+by chance; event windows are only about 2–4 times more often above threshold
+than healthy ones. On test the forest exceeds the 0.5 false-start budget in all
+five seeds (up to 1.64/day), whereas the z-score stays at 0.47. The z-score is
+also deterministic, so its seeds are identical. For report 1 the first
+alarm (z-score and forest) is about 14 h before the report start, which could be
+a genuine precursor or an operating-state change; this was not investigated.
+Alarm fractions by month in each report show drift: for the z-score the alarm
+window fraction is 3% in February and 59% in August, so seasonal change
+dominates; with training limited to February–early April, this is a main
+limitation. A better design would budget alarm time or use a cooldown and
+condition on operating state; that is a new protocol, not a tuning of this run.
+

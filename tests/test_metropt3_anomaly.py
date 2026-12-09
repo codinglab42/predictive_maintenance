@@ -1,0 +1,75 @@
+import importlib.util
+import sys
+import unittest
+from pathlib import Path
+
+import numpy as np
+
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+spec = importlib.util.spec_from_file_location("metropt3", SCRIPTS / "benchmark_metropt3_anomaly.py")
+metro = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(metro)
+
+W = metro.WINDOW_SECONDS
+
+
+class TestMetroPT3Anomaly(unittest.TestCase):
+    def test_windows_drop_sparse_bins_and_compute_statistics(self):
+        columns = len(metro.ANALOG) + len(metro.DIGITAL)
+        full = np.arange(0, 600, 10)
+        sparse = 600 + np.arange(0, 100, 10)
+        timestamps = np.r_[full, sparse]
+        values = np.ones((len(timestamps), columns))
+        values[:len(full), 0] = np.where(np.arange(len(full)) % 2, 3.0, 1.0)
+        starts, features, counts = metro.make_windows(timestamps, values)
+        self.assertEqual(starts.tolist(), [0])
+        self.assertEqual(counts.tolist(), [60])
+        self.assertAlmostEqual(features[0, 0], 2.0)
+        self.assertAlmostEqual(features[0, len(metro.ANALOG)], 1.0)
+        with self.assertRaises(ValueError):
+            metro.make_windows([0, 0], np.ones((2, columns)))
+
+    def test_alarm_requires_contiguous_confirmation(self):
+        starts = np.array([0, 1, 2, 4, 5, 6, 7]) * W
+        scores = np.array([1, 1, 0, 1, 1, 1, 1], dtype=float)
+        self.assertEqual(metro.alarm_episodes(starts, scores, 1.0).tolist(), [5])
+        starts = np.array([0, 1, 2, 3, 4]) * W
+        self.assertEqual(metro.alarm_episodes(starts, np.ones(5), 1.0).tolist(), [2])
+        self.assertEqual(len(metro.alarm_episodes(starts, np.ones(5), None)), 0)
+
+    def test_labels_zones_and_splits(self):
+        begin, end = metro.EVENTS[2][1], metro.EVENTS[2][2]
+        starts = np.array([metro.TRAIN_END - W, metro.TRAIN_END, begin - 3 * 3600,
+                           begin - 25 * 3600, end + 3600, end + 73 * 3600], dtype=np.int64)
+        splits, zones = metro.label_windows(starts)
+        self.assertEqual(splits.tolist()[:2], ["train", "validation"])
+        self.assertEqual(zones.tolist(), ["healthy", "healthy", "event", "healthy", "excluded", "healthy"])
+
+    def test_metrics_and_budget_threshold_ignore_event_labels(self):
+        starts = np.arange(0, 60) * W
+        zones = np.array(["healthy"] * 60, dtype=object)
+        scores = np.zeros(60)
+        scores[10:13] = 5.0
+        healthy_days = 60 * W / 86400
+        metrics = metro.alarm_metrics(starts, scores, zones, 5.0, events=())
+        self.assertEqual(metrics["false_alarm_starts"], 1)
+        self.assertAlmostEqual(metrics["false_alarms_per_healthy_day"], 1 / healthy_days)
+        threshold = metro.select_threshold(starts, scores, zones, budget=0.0)
+        self.assertGreater(threshold, 5.0)
+        self.assertEqual(metro.select_threshold(starts, scores, zones, budget=10 / healthy_days), 0.0)
+
+    def test_event_detection_counts_lead_and_delay(self):
+        name, begin, end = metro.EVENTS[3]
+        starts = np.arange(begin // W - 100, begin // W + 20) * W
+        splits, zones = metro.label_windows(starts)
+        scores = np.zeros(len(starts))
+        scores[np.flatnonzero(starts >= begin)[:3]] = 2.0
+        result = metro.alarm_metrics(starts, scores, zones, 1.0)
+        self.assertEqual((result["events"], result["detected"], result["false_alarm_starts"]), (1, 1, 0))
+        self.assertAlmostEqual(result["per_event"][0]["first_alarm_hours_from_report_start"], 0.5)
+
+
+if __name__ == "__main__":
+    unittest.main()
