@@ -790,3 +790,30 @@ reasons for design choices; no sensor values were scored).
 python scripts/benchmark_care_anomaly.py --farms B A \
   --output-dir data/processed/evaluation/care-anomaly --seeds 42 43 44 45 46
 ```
+
+### 9.1 Implementation details fixed before the run
+
+Added at implementation time, before any detector ran on CARE; they only make precise
+what section 9 left implicit.
+
+- **Smoothing:** the trailing 144-row mean is computed separately on the out-of-fold
+  training series and on the prediction series, with no warm-up borrowed from the
+  training period (training scores of the final model are in-sample and would bias the
+  first day). The first 143 rows of each series have no smoothed value and never alarm.
+- **Out-of-fold blocks:** normal-status training rows are cut into 5 equal contiguous
+  groups by row order; every training row, whatever its status, is scored by the model that
+  excluded the block it falls in (rows before the first normal row belong to block 1,
+  later non-normal rows to the preceding block). The threshold uses only normal-status
+  rows with a smoothed value.
+- **Status baseline (farm A):** its row score is 1 when `status_type_id` is not 0 or 2;
+  it has no training variation, so its alarm threshold is fixed at a smoothed value of
+  0.5 (at least half of the last day abnormal), with the same 144-row episode rule.
+- **Dataset-level AUC and ratio:** AUC compares the maximum smoothed prediction score of
+  anomaly datasets against normal datasets (ties count one half). The alarm-row ratio is
+  the pooled alarm-row fraction inside event windows of anomaly datasets divided by the
+  same for normal datasets; if the denominator is 0 and the numerator is positive the
+  ratio counts as at least 5. Over seeds the forest's AUC, TPR, FPR and the two fractions
+  are averaged before the rule is applied.
+- **Status 0/2 restriction (farm A):** maximum scores and event-row alarm fractions are
+  recomputed on prediction rows with status 0 or 2; datasets with fewer than 144 such rows
+  inside the event window are reported as not evaluable.
