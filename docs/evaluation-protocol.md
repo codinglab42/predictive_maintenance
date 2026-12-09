@@ -288,8 +288,12 @@ failure annotation. For each existing observed-asset and unseen-asset split,
 fit the mean and population standard deviation of the five-step window mean
 using only training windows ending before onset. The score is the absolute
 z-score relative to that training-healthy distribution; compare it with a
-no-alarm baseline. The availability of reliably healthy training intervals is
-an explicit oracle assumption in this example.
+no-alarm baseline and `IsolationForest` fitted on the same training-healthy
+window means. The forest uses 100 trees, automatic subsampling, the run seed
+and one worker. Its score increases with anomaly; its threshold is selected
+independently using the same validation procedure and false-alarm budget.
+The availability of reliably healthy training intervals is an explicit oracle
+assumption in this example.
 
 Select the score threshold on validation only: maximize detected events subject
 to at most **0.01 false episode starts per healthy prediction step**, breaking
@@ -301,9 +305,8 @@ detection. There is no cooldown. The first four steps and failure step are not
 monitored; report event counts, false starts per monitored healthy step and
 delay from onset for detected events. Test is not guaranteed to satisfy the
 validation budget. Steps are not physical time units, and the small synthetic
-splits and five seeds do not establish industrial performance. This baseline
-is not an Isolation Forest or a validation of an unsupervised model in the
-library.
+splits and five seeds do not establish industrial performance. This is a
+controlled synthetic comparison, not validation on operational faults.
 
 ```bash
 python scripts/benchmark_synthetic_anomaly.py \

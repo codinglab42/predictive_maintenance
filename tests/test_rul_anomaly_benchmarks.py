@@ -111,6 +111,53 @@ class TestRulAnomalyBenchmarks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Incomplete"):
             anomaly.alarm_metrics(rows[1:], scores[1:], 0.5)
 
+    def test_isolation_forest_uses_healthy_training_and_validation_threshold(self):
+        samples = []
+        for cycle in range(3):
+            start = cycle * anomaly.CYCLE_LENGTH
+            for step in range(4, 63):
+                samples.append({
+                    "asset": 0, "cycle": cycle, "window_start": start + step - 4,
+                    "prediction_time": start + step,
+                    "failure_time": start + 63, "mean": float(step),
+                })
+        splits = [("train", "validation", "test")[row["cycle"]] for row in samples]
+
+        class FakeForest:
+            def __init__(self, **options):
+                self.options = options
+
+            def fit(self, X):
+                np.testing.assert_array_equal(X[:, 0], np.arange(4, 41))
+
+            def anomaly_score(self, X):
+                return X[:, 0] / 100
+
+        thresholds = []
+        original_selection = anomaly.select_alarm_threshold
+
+        def checked_selection(rows, scores):
+            self.assertTrue(all(row["cycle"] == 1 for row in rows))
+            thresholds.append(scores.copy())
+            return original_selection(rows, scores)
+
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(anomaly, "generate_samples", return_value=samples), \
+                patch.object(anomaly, "assign_splits", return_value=splits), \
+                patch.object(anomaly, "validate_splits"), \
+                patch.object(anomaly.ml, "IsolationForest", FakeForest), \
+                patch.object(anomaly, "select_alarm_threshold", checked_selection):
+            output = Path(directory) / "run"
+            report = anomaly.run_one(output, 42)
+            for result in report["scenarios"].values():
+                self.assertIn("isolation_forest", result["results"]["test"])
+                self.assertIn("isolation_forest_threshold", result)
+            with (output / "observed_assets.csv").open(newline="", encoding="utf-8") as stream:
+                rows = list(csv.DictReader(stream))
+            self.assertEqual(float(rows[0]["isolation_forest_score"]), 0.04)
+            self.assertEqual(rows[0]["isolation_forest_above_threshold"], "")
+            self.assertEqual(len(thresholds), 4)
+
 
 if __name__ == "__main__":
     unittest.main()

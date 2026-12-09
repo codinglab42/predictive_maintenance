@@ -99,7 +99,14 @@ def run_one(output_dir, seed):
             "Training uses only windows ending before known training-cycle onsets; "
             "validation uses known synthetic onsets for threshold selection."
         ),
-        "score": "absolute training-healthy z-score of the five-step window mean",
+        "score": (
+            "absolute training-healthy z-score and Isolation Forest anomaly score "
+            "of the same five-step window mean; higher scores indicate greater anomaly"
+        ),
+        "isolation_forest": {
+            "n_estimators": 100, "max_samples": "auto",
+            "random_state": seed, "n_jobs": 1,
+        },
         "selection": (
             "maximize detected validation events subject to at most 0.01 episode starts "
             "per healthy prediction step; ties prefer fewer false episodes, then higher threshold"
@@ -140,8 +147,15 @@ def run_one(output_dir, seed):
         if not np.isfinite(mean) or not np.isfinite(std) or std <= 0:
             raise ValueError("Training healthy scores require a finite, nonzero standard deviation")
         scores = np.array([abs(row["mean"] - mean) / std for row in samples])
+        forest = ml.IsolationForest(n_estimators=100, random_state=seed, n_jobs=1)
+        forest.fit(np.asarray(healthy_train, dtype=float).reshape(-1, 1))
+        forest_scores = forest.anomaly_score(
+            np.asarray([row["mean"] for row in samples], dtype=float).reshape(-1, 1)
+        )
         validation = [i for i, split in enumerate(splits) if split == "validation"]
-        threshold = select_alarm_threshold([samples[i] for i in validation], scores[validation])
+        validation_rows = [samples[i] for i in validation]
+        threshold = select_alarm_threshold(validation_rows, scores[validation])
+        forest_threshold = select_alarm_threshold(validation_rows, forest_scores[validation])
         results = {}
         for split in ("validation", "test"):
             indices = [i for i, assignment in enumerate(splits) if assignment == split]
@@ -149,6 +163,7 @@ def run_one(output_dir, seed):
             score = scores[indices]
             results[split] = {
                 "z_score": alarm_metrics(rows, score, threshold),
+                "isolation_forest": alarm_metrics(rows, forest_scores[indices], forest_threshold),
                 "no_alarm": alarm_metrics(rows, score, None),
             }
         scenario_report = {
@@ -157,22 +172,29 @@ def run_one(output_dir, seed):
                           for split in ("train", "validation", "test")},
             "training_healthy_samples": len(healthy_train),
             "training_mean": mean, "training_std": std,
-            "threshold": threshold, "results": results,
+            "threshold": threshold, "isolation_forest_threshold": forest_threshold,
+            "results": results,
         }
         report["scenarios"][scenario] = scenario_report
         with (output_dir / f"{scenario}.csv").open("x", encoding="utf-8", newline="") as stream:
             writer = csv.DictWriter(stream, fieldnames=[
                 "asset", "cycle", "window_start", "prediction_time", "failure_time",
                 "onset_time", "split", "mean", "z_score", "above_threshold",
+                "isolation_forest_score", "isolation_forest_above_threshold",
             ])
             writer.writeheader()
-            for row, split, score in zip(samples, splits, scores):
+            for row, split, score, forest_score in zip(samples, splits, scores, forest_scores):
                 writer.writerow({
                     **{key: row[key] for key in ("asset", "cycle", "window_start",
                                                  "prediction_time", "failure_time", "mean")},
                     "onset_time": row["cycle"] * CYCLE_LENGTH + ONSET_STEP,
                     "split": split, "z_score": float(score) if split != "excluded" else "",
                     "above_threshold": int(score >= threshold) if split in ("validation", "test") else "",
+                    "isolation_forest_score": float(forest_score) if split != "excluded" else "",
+                    "isolation_forest_above_threshold": (
+                        int(forest_score >= forest_threshold)
+                        if split in ("validation", "test") else ""
+                    ),
                 })
     with (output_dir / "report.json").open("x", encoding="utf-8") as stream:
         json.dump(report, stream, indent=2, allow_nan=False)
@@ -206,6 +228,21 @@ def run(output_dir, seeds):
             **{metric: {"mean": float(np.mean([row[metric] for row in per_seed])),
                         "min": float(min(row[metric] for row in per_seed)),
                         "max": float(max(row[metric] for row in per_seed))}
+               for metric in ("event_recall", "false_alarms_per_healthy_step")},
+        }
+        forest_per_seed = []
+        for seed, report in zip(seeds, runs):
+            result = report["scenarios"][scenario]
+            metric = result["results"]["test"]["isolation_forest"]
+            forest_per_seed.append({
+                "seed": seed, "threshold": result["isolation_forest_threshold"],
+                **{key: value for key, value in metric.items() if key != "per_event"},
+            })
+        summary["scenarios"][scenario]["isolation_forest"] = {
+            "per_seed": forest_per_seed,
+            **{metric: {"mean": float(np.mean([row[metric] for row in forest_per_seed])),
+                        "min": float(min(row[metric] for row in forest_per_seed)),
+                        "max": float(max(row[metric] for row in forest_per_seed))}
                for metric in ("event_recall", "false_alarms_per_healthy_step")},
         }
     with (output_dir / "summary.json").open("x", encoding="utf-8") as stream:
