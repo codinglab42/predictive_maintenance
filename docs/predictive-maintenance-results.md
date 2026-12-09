@@ -330,3 +330,44 @@ faults. The recall at the validation-fixed threshold is low for every task apart
 cooler, so the separability shown by AUC does not mean a deployed alarm would catch most
 degraded cycles at 5% false alarms. A confirmation would need other seeds of the group
 split or a separate dataset (CARE is the next candidate); nothing was tuned on the test.
+
+### Hydraulic Systems, confirmation of protocol 3 on new splits
+
+Protocol: [section 8.3](./evaluation-protocol.md#83-confirmation-of-protocol-3-on-new-group-splits),
+run once as written: protocol 3 unchanged, seeds 101–110 (ten new group splits, same rig
+and data). Means over ten seeds; "AUC ≥ 0.8" and "FA ≤ 10%" count the seeds meeting each
+condition.
+
+| Task | Method | Mean AUC (range) | AUC ≥ 0.8 | FA ≤ 10% | Max FA | Recall | Verdict | Protocol 3 verdict |
+| --- | --- | --- | ---: | ---: | ---: | ---: | --- | --- |
+| Cooler | z-score | 0.999 (1.00–1.00) | 10/10 | 7/10 | 0.15 | 0.97 | inconclusive | inconclusive: confirmed |
+| Cooler | Isolation Forest | 0.999 (1.00–1.00) | 10/10 | 8/10 | 0.13 | 1.00 | inconclusive | detected: **not confirmed** |
+| Valve | z-score | 0.540 (0.45–0.65) | 0/10 | 9/10 | 0.10 | 0.06 | no separation | confirmed |
+| Valve | Isolation Forest | 0.415 (0.31–0.54) | 0/10 | 9/10 | 0.24 | 0.04 | no separation | confirmed |
+| Pump leakage | z-score | 0.597 (0.52–0.66) | 0/10 | 9/10 | 0.17 | 0.25 | no separation | confirmed |
+| Pump leakage | Isolation Forest | 0.829 (0.71–0.92) | 7/10 | 9/10 | 0.12 | 0.26 | inconclusive | detected: **not confirmed** |
+| Accumulator | z-score | 0.734 (0.61–0.83) | 1/10 | 7/10 | 0.13 | 0.33 | inconclusive | confirmed |
+| Accumulator | Isolation Forest | 0.883 (0.71–0.97) | 9/10 | 10/10 | 0.09 | 0.30 | **detected** | detected: confirmed |
+
+Reading, by the rule fixed beforehand:
+
+- **Confirmed:** the accumulator is detected by the Isolation Forest (mean AUC 0.88, FA at most
+  9% in all ten seeds; the slight 115 bar level is the weakest at 0.86). The valve and the
+  pump-leakage z-score show no separation, and the cooler z-score and accumulator z-score stay
+  inconclusive, exactly as before.
+- **Not confirmed:** the cooler forest ranks cycles perfectly in every seed (AUC 1.00) but
+  exceeds 10% false alarms in 2 of 10 seeds (up to 13%), so under the stricter ten-seed rule it
+  is inconclusive. The pump-leakage forest keeps a mean AUC of 0.83 but reaches 0.8 in only 7
+  of 10 seeds (range 0.71–0.92) and exceeds 12% false alarms once, so it is inconclusive, as I
+  had expected it to be the least stable. Its separability is plausible but not robust.
+- Recall at the 5% target stays low everywhere except the cooler (26–33% for pump leakage and
+  accumulator), so these AUCs do not translate into alarms that catch most degraded cycles.
+- The earlier cooler failures were never about ranking: the only open issue is a threshold
+  that, with 5 or 10 groups of normal training data, occasionally misses by a few points when
+  an atypical normal condition lands in test.
+
+Conclusion for Hydraulic Systems: the Isolation Forest shows robust separability for the
+accumulator, perfect ranking for the cooler (with an unreliable threshold), borderline
+separability for pump leakage, and no separation for the valve with these whole-cycle
+statistics. All of this concerns one test rig with induced faults; it is not evidence for
+field data. The next step is a different dataset (CARE), not more iterations here.

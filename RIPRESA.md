@@ -135,6 +135,11 @@ sempre nuove directory di output. I risultati C-MAPSS e IMS sono esplorativi
   (AUC 1.0, FA<=8%), accumulatore IF rilevato (0.90), perdita pompa IF rilevata (0.84,
   inatteso, ma richiamo 22% e test riusato per la terza volta), valvola nessuna
   separazione. Output in `data/processed/evaluation/hydraulic-anomaly-v3`.
+- **Hydraulic conferma protocollo 3** (seed 101-110, sez. 8.3): confermati accumulatore IF
+  rilevato (AUC 0.88, FA<=9%), valvola nessuna separazione; NON confermati raffreddatore IF
+  (AUC 1.0 ma FA>10% in 2 seed su 10 -> inconcludente) e perdita pompa IF (AUC 0.83, >=0.8 in
+  7 seed su 10 -> inconcludente). Hydraulic chiuso; prossimo passo CARE.
+  Output in `data/processed/evaluation/hydraulic-anomaly-v3-confirm`.
 - Poi: CARE, causRCA (vedi sezione dataset sotto).
 - Rilevare uno stato anomalo non equivale a prevedere un guasto futuro;
   verificare licenze e disponibilità prima di usare o ridistribuire dati.
