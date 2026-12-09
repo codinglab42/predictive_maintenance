@@ -177,7 +177,7 @@ evidence that the method fails on other equipment.
 ### MetroPT-3, protocol 3 (cycle-aware hourly features, rolling reference)
 
 Run on 9 December 2026 (output `data/processed/evaluation/metropt3-anomaly-v3`) following
-[section 7.2](./evaluation-protocol.md#72-protocol-3-proposal-not-yet-run-cycle-aware-features-and-rolling-reference),
+[section 7.2](./evaluation-protocol.md#72-protocol-3-cycle-aware-features-and-rolling-reference),
 implemented exactly as defined and not tuned. As with protocol 2, the test events had already
 been seen, so this is not an independent confirmation. All 977 validation and 1,758 test
 windows were scored (21 weekly blocks, 707–1,112 reference windows each); 15% and 9% were

@@ -488,7 +488,7 @@ python scripts/benchmark_metropt3_anomaly.py --protocol 2 \
   --output-dir data/processed/evaluation/metropt3-anomaly-v2 --seeds 42 43 44 45 46
 ```
 
-### 7.2 Protocol 3 (proposal, not yet run): cycle-aware features and rolling reference
+### 7.2 Protocol 3: cycle-aware features and rolling reference
 
 Status: **implemented and run on 9 December 2026; see the results document.** Written after protocols 1 and 2 had
 been evaluated on the same test events (reports 3 and 4), so it cannot be an
