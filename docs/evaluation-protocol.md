@@ -542,3 +542,55 @@ running. If any needs changing, write protocol 4 and keep this record.
 python scripts/benchmark_metropt3_anomaly.py --protocol 3 \
   --output-dir data/processed/evaluation/metropt3-anomaly-v3 --seeds 42 43 44 45 46
 ```
+
+## 8. Hydraulic Systems anomaly detection (test rig, induced faults)
+
+Status: **proposal, written before any result was computed.** Nothing has been run
+on this dataset beyond counting cycles per condition in `profile.txt`.
+
+- **Data:** UCI "Condition Monitoring of Hydraulic Systems" (ZeMA, id 447, CC BY 4.0),
+  2205 cycles of 60 s on a test rig; four components (cooler, valve, pump leakage,
+  accumulator) set to known conditions per cycle in `profile.txt`. Files stored under
+  `/mnt/shared/predictive-maintenance/raw/hydraulic` (zip sha256
+  `24128aad2ee45eea7e6b63ebbd9992cdf25d0483a2cebefbfc13bc69079af1f2`).
+- **What it is not:** a fleet or a run-to-failure history. Faults are induced and
+  stepwise on a lab rig, so results show whether a detector can see a known
+  degradation in controlled conditions, not field performance.
+- **Why not a single "healthy" class:** only 21 of 2205 cycles have all four
+  components optimal (10 with the stable flag). Instead there are **four
+  one-component tasks**: for component C, "normal" means C at its optimal value
+  (cooler 100, valve 100, leakage 0, accumulator 130) with the other three components
+  in any condition; "anomalous" means C degraded. The other components act as
+  nuisance variation.
+- **Features (no labels):** per cycle, for each of the 14 physical sensors (PS1–PS6,
+  EPS1, FS1, FS2, TS1–TS4, VS1) mean, standard deviation, minimum and maximum: 56
+  features. The virtual sensors CE, CP, SE are excluded because they are computed
+  from other sensors (CE/CP are essentially cooler labels). Features are
+  standardised with statistics from the training cycles only.
+- **Split without leakage:** cycles are grouped by the full condition combination
+  (144 groups); consecutive cycles of one group are near-duplicates. Per task,
+  groups are assigned at random to train/validation/test (50/25/25% of groups,
+  stratified normal vs degraded) so that no combination appears in two parts.
+  Only normal-group cycles are used for fitting. Repeated over seeds 42–46.
+- **Detectors:** Isolation Forest (100 trees, `n_jobs=1`, seed per run) and a
+  z-score baseline (maximum absolute z over features, fitted on the same
+  training cycles). Reference of no skill: AUC 0.5.
+- **Threshold:** chosen on validation only, as the 95th percentile of normal
+  validation scores (target 5% false alarms); applied unchanged to test.
+- **Reported per task and seed:** test AUC (anomalous vs normal), recall at that
+  threshold overall and per degraded level (e.g. valve 90/80/73), false-alarm
+  rate on normal test cycles, group counts per part. AUC is also given per
+  level, because slight degradations are expected to be harder.
+- **Interpretation rule, fixed now:** a task counts as *detected* for a detector
+  if the mean test AUC over seeds is at least 0.8 **and** the false-alarm rate on
+  test normal cycles is at most 10% in every seed. A mean AUC below 0.65 means no
+  useful separation; in between is inconclusive. Severe and slight levels are
+  stated separately. Since the set is one rig and one campaign, a pass is
+  evidence of separability only, not of generalisation to other machines.
+- **No tuning on test:** no feature, threshold, or model changes after the first
+  run; any change becomes a numbered new protocol, like sections 7.1–7.2.
+
+```bash
+python scripts/benchmark_hydraulic_anomaly.py \
+  --output-dir data/processed/evaluation/hydraulic-anomaly --seeds 42 43 44 45 46
+```
