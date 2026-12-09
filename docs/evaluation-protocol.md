@@ -594,3 +594,46 @@ on this dataset beyond counting cycles per condition in `profile.txt`.
 python scripts/benchmark_hydraulic_anomaly.py \
   --output-dir data/processed/evaluation/hydraulic-anomaly --seeds 42 43 44 45 46
 ```
+
+### 8.1 Protocol 2: threshold from out-of-fold scores of unseen groups
+
+Status: **proposal, written before running it.** Motivated by the protocol 1 result
+(section 8): the cooler is ranked almost perfectly (AUC about 0.995) but the
+95th-percentile threshold chosen on 3–6 normal validation groups failed on test in
+some seeds (false alarms up to 65%). Only the threshold changes; the question is
+whether a threshold estimated on more unseen groups is stable. The test period is the
+same as in protocol 1 (same seeds, same group split), so the comparison is like for
+like, but the test cycles were already seen: this is not an independent confirmation.
+
+- **Unchanged:** data, four tasks, 56 features, group split by condition combination
+  with seeds 42–46, detectors (Isolation Forest 100 trees; z-score), and the
+  interpretation rule of section 8 (mean AUC at least 0.8 and false alarms at most
+  10% in every seed for "detected"; below 0.65 no separation).
+- **Threshold:** the normal training and normal validation groups are pooled. Their
+  groups are divided into 5 folds (seeded shuffle, by group). For each fold the
+  detector (and standardisation) is fitted on the normal cycles of the other four
+  folds and scores the held-out fold, so every pooled normal cycle gets a score from a
+  model that has not seen its condition group. The threshold is the 95th percentile of
+  these out-of-fold scores.
+- **Final model:** fitted on all pooled normal cycles and applied to test with that
+  threshold. Degraded groups of train and validation are not used by the detectors.
+  The score of a model fitted on 100% of the pooled data is slightly less
+  pessimistic than the out-of-fold ones, so false alarms may be a little below 5%.
+- **Reported:** as in protocol 1 (AUC, recall, false-alarm rate per seed, per-level
+  AUC), plus the false-alarm rate gap between protocol 1 and 2 per seed. Test
+  degraded and normal groups are the same as in protocol 1.
+- **Interpretation, fixed now:** the threshold is considered stable if, for a task
+  that has AUC at least 0.8, false alarms on test are at most 10% in every seed
+  (the same criterion that decides "detected"). The expected outcome is that cooler
+  moves from inconclusive to detected; if false alarms still exceed 10% in any seed,
+  the conclusion is that group-level shift in normal behaviour, not threshold
+  sampling, limits the threshold. Valve and pump leakage are expected to stay
+  without separation, since the scores do not change; any other result is reported
+  as found.
+- **No tuning on test:** the number of folds and the percentile are fixed here; no
+  further changes after the first run, only a new numbered protocol.
+
+```bash
+python scripts/benchmark_hydraulic_anomaly.py --protocol 2 \
+  --output-dir data/processed/evaluation/hydraulic-anomaly-v2 --seeds 42 43 44 45 46
+```
