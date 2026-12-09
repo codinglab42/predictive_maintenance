@@ -108,13 +108,16 @@ sempre nuove directory di output. I risultati C-MAPSS e IMS sono esplorativi
 - Su FD001 la Random Forest RUL sovrastima spesso nella fascia 1–30 cicli
   (errore medio firmato +12,33): diagnosi retrospettiva, non causale.
 - **MetroPT-3** (scaricato in `/mnt/shared/predictive-maintenance/raw/metropt3/`,
-  CC BY 4.0): benchmark `scripts/benchmark_metropt3_anomaly.py` (protocollo
-  sezione 7, risultati in `docs/predictive-maintenance-results.md`). Tutti e 4
-  gli eventi rilevati da z-score e IF, ma con allarme attivo nel 17–33% delle
-  finestre sane: risultato non informativo (budget sugli inizi di episodio
-  facilmente aggirabile; deriva stagionale). IF supera il budget sul test.
-  Prossimo passo: nuovo protocollo con budget sul tempo in allarme o cooldown e
-  condizionamento sullo stato operativo, da fissare prima di rivalutare.
+  CC BY 4.0): `scripts/benchmark_metropt3_anomaly.py` (`--protocol 1|2`,
+  protocollo sezioni 7 e 7.1, risultati in `docs/predictive-maintenance-results.md`).
+  Protocollo 1: 4/4 eventi rilevati ma allarme attivo nel 17–33% del tempo sano,
+  quindi non informativo. Protocollo 2 (stati operativi, budget sul tempo in
+  allarme, cooldown 6 h; scritto dopo aver visto il test del primo): allarmi
+  nel budget ma 0/2 eventi di test rilevati da z-score e IF: non informativo
+  secondo la regola fissata (rapporto evento/sano ≥ 5). Non ritoccare i
+  parametri sul test già visto. Idee non testate: feature per ciclo, finestre
+  più lunghe, rifit periodico; richiederebbero un nuovo protocollo e meglio un
+  dataset con etichette più precise (Hydraulic Systems, CARE).
 - Poi: Hydraulic Systems, CARE, causRCA (vedi sezione dataset sotto).
 - Rilevare uno stato anomalo non equivale a prevedere un guasto futuro;
   verificare licenze e disponibilità prima di usare o ridistribuire dati.

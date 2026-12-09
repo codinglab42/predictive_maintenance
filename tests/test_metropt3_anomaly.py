@@ -70,6 +70,26 @@ class TestMetroPT3Anomaly(unittest.TestCase):
         self.assertEqual((result["events"], result["detected"], result["false_alarm_starts"]), (1, 1, 0))
         self.assertAlmostEqual(result["per_event"][0]["first_alarm_hours_from_report_start"], 0.5)
 
+    def test_cooldown_merges_nearby_confirmations(self):
+        starts = np.arange(0, 40) * W
+        scores = np.zeros(40)
+        scores[[2, 3, 4, 20, 21, 22, 36, 37, 38]] = 1.0
+        self.assertEqual(metro.alarm_episodes(starts, scores, 1.0).tolist(), [4, 22, 38])
+        self.assertEqual(metro.alarm_episodes(starts, scores, 1.0, cooldown=6 * 3600).tolist(), [4])
+        self.assertEqual(metro.alarm_episodes(starts, scores, 1.0, cooldown=24 * W).tolist(), [4, 38])
+
+    def test_operating_states_and_duty_budget(self):
+        names = metro.feature_names()
+        features = np.zeros((3, len(names)))
+        features[:, names.index("Motor_current_mean")] = [0.2, 4.0, 7.0]
+        features[:, names.index("DV_eletric_mean")] = [0.0, 0.1, 0.9]
+        self.assertEqual(metro.operating_states(None, features).tolist(), ["off", "offloaded", "loaded"])
+        starts = np.arange(100) * W
+        zones = np.array(["healthy"] * 100, dtype=object)
+        scores = np.arange(100, dtype=float)
+        threshold = metro.select_threshold_v2(starts, scores, zones, budget=1e9, duty=0.05)
+        self.assertEqual(threshold, 95.0)
+
 
 if __name__ == "__main__":
     unittest.main()

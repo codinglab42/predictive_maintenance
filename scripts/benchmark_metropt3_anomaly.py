@@ -19,6 +19,10 @@ CONFIRM = 3
 LEAD_SECONDS = 24 * 3600
 POST_SECONDS = 72 * 3600
 FALSE_STARTS_PER_HEALTHY_DAY = 0.5
+ALARM_DUTY_BUDGET = 0.02
+COOLDOWN_SECONDS = 6 * 3600
+MIN_STATE_WINDOWS = 200
+STATES = ("off", "offloaded", "loaded")
 ANALOG = ("TP2", "TP3", "H1", "DV_pressure", "Reservoirs", "Oil_temperature", "Motor_current")
 DIGITAL = ("COMP", "DV_eletric", "Towers", "MPG", "LPS", "Pressure_switch", "Oil_level",
            "Caudal_impulses")
@@ -92,7 +96,7 @@ def label_windows(starts, window=WINDOW_SECONDS, events=EVENTS):
     return splits, zones
 
 
-def alarm_episodes(starts, scores, threshold, window=WINDOW_SECONDS, confirm=CONFIRM):
+def alarm_episodes(starts, scores, threshold, window=WINDOW_SECONDS, confirm=CONFIRM, cooldown=0):
     """Indices of windows that complete `confirm` contiguous above-threshold windows."""
     starts = np.asarray(starts, dtype=np.int64)
     scores = np.asarray(scores, dtype=float)
@@ -102,16 +106,24 @@ def alarm_episodes(starts, scores, threshold, window=WINDOW_SECONDS, confirm=CON
     continues = above & np.r_[False, above[:-1]] & np.r_[False, np.diff(starts) == window]
     index = np.arange(len(starts))
     run_start = np.maximum.accumulate(np.where(continues, 0, index))
-    return np.flatnonzero(above & (index - run_start + 1 == confirm))
+    confirmed = np.flatnonzero(above & (index - run_start + 1 == confirm))
+    if cooldown and len(confirmed):
+        kept, last = [], None
+        for i in confirmed:
+            if last is None or starts[i] - last >= cooldown:
+                kept.append(i)
+                last = starts[i]
+        confirmed = np.array(kept, dtype=int)
+    return confirmed
 
 
-def alarm_metrics(starts, scores, zones, threshold, events=EVENTS, window=WINDOW_SECONDS):
+def alarm_metrics(starts, scores, zones, threshold, events=EVENTS, window=WINDOW_SECONDS, cooldown=0):
     starts = np.asarray(starts, dtype=np.int64)
     zones = np.asarray(zones, dtype=object)
     lo, hi = (int(starts.min()), int(starts.max()) + window) if len(starts) else (0, 0)
     in_range = [event for event in events
                 if event[2] >= lo and event[1] - LEAD_SECONDS < hi]
-    indices = alarm_episodes(starts, scores, threshold, window)
+    indices = alarm_episodes(starts, scores, threshold, window, cooldown=cooldown)
     confirmations = (starts[indices] + window).tolist()
     false_starts = [t for t, i in zip(confirmations, indices) if zones[i] == "healthy"]
     per_event = []
@@ -126,7 +138,10 @@ def alarm_metrics(starts, scores, zones, threshold, events=EVENTS, window=WINDOW
     above = np.asarray(scores, dtype=float) >= threshold if threshold is not None else np.zeros(len(zones), bool)
     fractions = {zone: float(np.mean(above[zones == zone])) if np.any(zones == zone) else None
                  for zone in ("healthy", "event")}
+    enrichment = (fractions["event"] / fractions["healthy"]
+                  if fractions["event"] is not None and fractions["healthy"] else None)
     return {
+        "event_to_healthy_alarm_ratio": enrichment,
         "above_threshold_fraction_healthy": fractions["healthy"],
         "above_threshold_fraction_event": fractions["event"],
         "events": len(per_event), "detected": sum(e["detected"] for e in per_event),
@@ -237,7 +252,130 @@ def run_one(output_dir, seed, starts, features, counts, data_hash, source):
     return report
 
 
-def run(data_path, output_dir, seeds):
+def operating_states(starts, features):
+    """off (motor current < 1 A), loaded (valve mostly energised) or offloaded."""
+    names = feature_names()
+    current = features[:, names.index("Motor_current_mean")]
+    valve = features[:, names.index("DV_eletric_mean")]
+    return np.where(current < 1.0, "off", np.where(valve >= 0.5, "loaded", "offloaded")).astype(object)
+
+
+def select_threshold_v2(starts, scores, zones, budget=FALSE_STARTS_PER_HEALTHY_DAY,
+                        duty=ALARM_DUTY_BUDGET, cooldown=COOLDOWN_SECONDS):
+    """Lowest threshold meeting both the healthy alarm-time and false-start budgets."""
+    scores = np.asarray(scores, dtype=float)
+    zones = np.asarray(zones, dtype=object)
+    if not len(scores) or not np.isfinite(scores).all() or budget < 0 or not 0 <= duty <= 1:
+        raise ValueError("Invalid validation scores or budgets")
+    healthy = np.sort(scores[zones == "healthy"])
+    if not len(healthy):
+        raise ValueError("Validation has no healthy windows")
+    days = len(healthy) * WINDOW_SECONDS / 86400
+    candidates = np.r_[np.unique(scores), np.nextafter(np.max(scores), np.inf)]
+    above = len(healthy) - np.searchsorted(healthy, candidates, side="left")
+    for threshold in candidates[above <= duty * len(healthy)]:
+        metrics = alarm_metrics(starts, scores, zones, float(threshold), events=(), cooldown=cooldown)
+        if metrics["false_alarm_starts"] <= budget * days:
+            return float(threshold)
+    raise ValueError("No validation threshold satisfies the budgets")
+
+
+def state_scores(features, train, states, seed):
+    """Per-state z-scores and Isolation Forest scores fitted on healthy training windows."""
+    z = np.full(len(features), np.nan)
+    forest_scores = np.full(len(features), np.nan)
+    monitored = {}
+    for state in STATES:
+        fit = train & (states == state)
+        if fit.sum() < MIN_STATE_WINDOWS:
+            monitored[state] = {"training_windows": int(fit.sum()), "monitored": False}
+            continue
+        target = states == state
+        z[target], usable = z_scores(features[fit], features[target])
+        forest = ml.IsolationForest(n_estimators=100, random_state=seed, n_jobs=1)
+        forest.fit(np.ascontiguousarray(features[fit]))
+        forest_scores[target] = forest.anomaly_score(np.ascontiguousarray(features[target]))
+        monitored[state] = {"training_windows": int(fit.sum()), "monitored": True,
+                            "z_score_features_used": int(usable.sum())}
+    return z, forest_scores, monitored
+
+
+def run_one_v2(output_dir, seed, starts, features, counts, data_hash, source):
+    splits, zones = label_windows(starts)
+    states = operating_states(starts, features)
+    train = (splits == "train") & (zones == "healthy")
+    z, forest_scores, monitored = state_scores(features, train, states, seed)
+    valid = np.isfinite(z) & np.isfinite(forest_scores)
+    report_methods = {}
+    months = np.array([str(np.datetime64(int(t), "s").astype("datetime64[M]")) for t in starts])
+    for name, scores in (("z_score", z), ("isolation_forest", forest_scores)):
+        val = (splits == "validation") & valid
+        threshold = select_threshold_v2(starts[val], scores[val], zones[val])
+        results = {}
+        for split in ("validation", "test"):
+            index = (splits == split) & valid
+            results[split] = alarm_metrics(starts[index], scores[index], zones[index], threshold,
+                                           cooldown=COOLDOWN_SECONDS)
+        report_methods[name] = {"threshold": threshold, "results": results,
+                                "alarm_window_fraction_by_month": {
+                                    month: float(np.mean(scores[valid & (months == month)] >= threshold))
+                                    for month in sorted(set(months[valid]))}}
+    report_methods["no_alarm"] = {"threshold": None, "results": {
+        split: alarm_metrics(starts[(splits == split) & valid], z[(splits == split) & valid],
+                             zones[(splits == split) & valid], None)
+        for split in ("validation", "test")}}
+    binding = Path(ml.__file__).resolve()
+    report = {
+        "protocol": 2, "seed": seed,
+        "scope": "real compressor data with company failure reports; not verified onsets",
+        "window": {"seconds": WINDOW_SECONDS, "min_rows": MIN_ROWS, "confirm_windows": CONFIRM},
+        "features": feature_names(),
+        "states": {"definition": "off: Motor_current window mean < 1 A; loaded: DV_eletric mean >= 0.5; "
+                                 "otherwise offloaded", "models": monitored,
+                   "window_counts": {state: int(np.sum(states == state)) for state in STATES}},
+        "events": [{"event": n, "start": int(b), "end": int(e)} for n, b, e in EVENTS],
+        "event_detection_zone": f"[start - {LEAD_SECONDS // 3600} h, end]",
+        "excluded_after_event_hours": POST_SECONDS // 3600,
+        "splits": {"train_before": TRAIN_END, "validation_before": VALIDATION_END},
+        "budgets": {"healthy_alarm_window_fraction": ALARM_DUTY_BUDGET,
+                    "false_starts_per_healthy_day": FALSE_STARTS_PER_HEALTHY_DAY,
+                    "cooldown_hours": COOLDOWN_SECONDS // 3600},
+        "selection": "lowest validation threshold meeting both budgets; event labels are not used",
+        "isolation_forest": {"n_estimators": 100, "max_samples": "auto",
+                             "random_state": seed, "n_jobs": 1},
+        "methods": report_methods,
+        "limitations": [
+            "Dataset is unlabeled; four company failure windows are approximate and report numbering "
+            "and maintenance dates are ambiguous.",
+            "Only two events lie in validation and two in test; recall is not a robust estimate.",
+            "Protocol 2 was written after seeing protocol 1 results on the same test period.",
+            "Training covers February to early April only; no refit, so seasonal drift remains.",
+            "Windows with less than 80% sampling coverage are dropped.",
+        ],
+        "data": {"source": source, "sha256": data_hash},
+        "environment": {
+            "git_revision": git_output("rev-parse", "HEAD"), "git_status": git_output("status", "--short"),
+            "engine_repository": engine_metadata(), "script_sha256": file_hash(Path(__file__)),
+            "python": sys.version, "numpy": np.__version__, "platform": platform.platform(),
+            "binding_sha256": file_hash(binding), "binding_path": str(binding),
+            "build": build_metadata(binding),
+        },
+    }
+    output_dir.mkdir(parents=True, exist_ok=False)
+    with (output_dir / "windows.csv").open("x", encoding="utf-8", newline="") as stream:
+        writer = csv.writer(stream)
+        writer.writerow(["window_start", "rows", "split", "zone", "state", "z_score", "isolation_forest_score"])
+        for row in zip(starts, counts, splits, zones, states, z, forest_scores):
+            writer.writerow([int(row[0]), int(row[1]), row[2], row[3], row[4],
+                             float(row[5]) if np.isfinite(row[5]) else "",
+                             float(row[6]) if np.isfinite(row[6]) else ""])
+    with (output_dir / "report.json").open("x", encoding="utf-8") as stream:
+        json.dump(report, stream, indent=2, allow_nan=False)
+        stream.write("\n")
+    return report
+
+
+def run(data_path, output_dir, seeds, protocol=1):
     if not seeds or len(set(seeds)) != len(seeds) or any(seed < 0 for seed in seeds):
         raise ValueError("Seeds must be distinct nonnegative integers")
     data_path = Path(data_path)
@@ -246,7 +384,8 @@ def run(data_path, output_dir, seeds):
     timestamps, values = load_dataset(data_path)
     starts, features, counts = make_windows(timestamps, values)
     data_hash = file_hash(data_path)
-    runs = [run_one(output_dir / f"seed-{seed}", seed, starts, features, counts, data_hash,
+    run_seed = run_one_v2 if protocol == 2 else run_one
+    runs = [run_seed(output_dir / f"seed-{seed}", seed, starts, features, counts, data_hash,
                     data_path.name) for seed in seeds]
     summary = {"seeds": seeds, "limitations": runs[0]["limitations"], "methods": {}}
     for name in ("z_score", "isolation_forest", "no_alarm"):
@@ -268,9 +407,10 @@ def main():
     parser.add_argument("--data-file", type=Path, default=Path(
         "/mnt/shared/predictive-maintenance/raw/metropt3/MetroPT3(AirCompressor).csv"))
     parser.add_argument("--output-dir", type=Path, required=True)
+    parser.add_argument("--protocol", type=int, choices=(1, 2), default=1)
     parser.add_argument("--seeds", type=int, nargs="+", default=[42, 43, 44, 45, 46])
     args = parser.parse_args()
-    run(args.data_file, args.output_dir, args.seeds)
+    run(args.data_file, args.output_dir, args.seeds, args.protocol)
     print(f"Results written to {args.output_dir}")
 
 

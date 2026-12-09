@@ -146,3 +146,31 @@ dominates; with training limited to February–early April, this is a main
 limitation. A better design would budget alarm time or use a cooldown and
 condition on operating state; that is a new protocol, not a tuning of this run.
 
+### MetroPT-3, protocol 2 (operating states, alarm-time budget, cooldown)
+
+Run on 9 December 2026 (output `data/processed/evaluation/metropt3-anomaly-v2`) following
+[section 7.1](./evaluation-protocol.md#71-protocol-2-alarm-time-budget-cooldown-and-operating-states).
+It was designed after protocol 1 on the same data, so it is not an untouched
+confirmation. Parameters were fixed before running and not tuned.
+
+| Split | Method | Events detected | False starts per healthy day | Healthy windows in alarm | Event / healthy alarm ratio |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Validation | z-score | 1/2 | 0 | 1.1% | 6.7 |
+| Validation | Isolation Forest | 0/2 in 4 seeds, 1/2 in 1 | 0–0.09 | 1.0–1.8% | 0–11 |
+| Test | z-score | 0/2 | 0.015 | 0.4% | 0 |
+| Test | Isolation Forest | 0/2 in all seeds | 0.015–0.061 | 0.6–1.3% | 0.6–2.4 |
+
+Alarm time is now within budget and the monthly alarm fraction no longer
+rises towards August, so the large drift-driven alarm share seen in protocol 1
+disappears once windows are compared with the model for their operating state.
+But neither method detects any test event, and the forest detects at most one
+validation event (report 1, about 14 h before its start) in one seed. By the
+interpretation rule fixed beforehand (test ratio of at least 5) the result is **not
+informative**: the 4/4 detections of protocol 1 reflected near-continuous
+alarming, not detection ability. These features and a window-level Isolation
+Forest do not separate the reported air-leak periods from normal operation on
+this data. Possible causes, not tested: leaks are subtle relative to normal
+cycle variation; the reported windows are approximate; cycle-level rather than
+10-minute features may be needed. Only two events per split, so this is not
+evidence that the method fails on other equipment.
+

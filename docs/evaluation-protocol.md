@@ -455,3 +455,35 @@ the report).
 python scripts/benchmark_metropt3_anomaly.py \
   --output-dir data/processed/evaluation/metropt3-anomaly --seeds 42 43 44 45 46
 ```
+
+### 7.1 Protocol 2: alarm-time budget, cooldown and operating states
+
+Written after protocol 1 showed alarms lasting 17–33% of healthy time; the test
+period was therefore already seen, and these results cannot be presented as an
+untouched confirmation. Parameters below were fixed before running protocol 2
+and are not tuned afterwards. Same data, windows, features, splits, zones,
+seeds and event rules as above, with these changes:
+
+- **Operating states:** *off* (window mean motor current below 1 A), *loaded*
+  (mean `DV_eletric` at least 0.5) and *offloaded* otherwise. Each state has its
+  own z-score statistics and `IsolationForest`, fitted only on healthy training
+  windows of that state, and a state with fewer than 200 such windows is not
+  monitored (all three currently have at least 295). Off windows stay monitored
+  because leaks can show as pressure decay while the compressor is off.
+- **Threshold:** a single threshold over the validation windows, lowest value
+  such that (a) at most **2%** of healthy validation windows are at or above it and
+  (b) false episode starts stay within 0.5 per healthy day with a **6 h
+  cooldown**: a confirmation less than 6 h after the previous counted one is part
+  of the same episode. Event labels are not used.
+- **Reported:** per-event detection and hours from the report start, false starts
+  per healthy day with cooldown, healthy and event alarm fractions and their
+  ratio, per-month fractions and state coverage.
+- **Interpretation rule:** the result counts as informative only if on test the
+  healthy alarm fraction is at most 5% and event windows are at least five times
+  more often in alarm than healthy ones. Otherwise report it as not informative,
+  without changing the parameters. Seasonal drift is not corrected (no refit).
+
+```bash
+python scripts/benchmark_metropt3_anomaly.py --protocol 2 \
+  --output-dir data/processed/evaluation/metropt3-anomaly-v2 --seeds 42 43 44 45 46
+```
