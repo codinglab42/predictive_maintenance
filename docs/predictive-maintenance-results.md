@@ -207,3 +207,46 @@ operation in a way that survives an alarm-time budget. The company windows are
 approximate and only four exist, so this does not show the method is unsuitable
 elsewhere, but further feature iteration on this test period would be overfitting.
 
+
+## Hydraulic Systems (test rig, induced faults)
+
+Protocol: [section 8](./evaluation-protocol.md#8-hydraulic-systems-anomaly-detection-test-rig-induced-faults),
+implemented as written and run once, without tuning. Four one-component tasks, 2205 cycles
+in 144 condition groups, split by group (test: 9–12 normal and 24–27 degraded groups),
+56 per-cycle features, fit on normal cycles only, threshold = 95th percentile of
+normal validation scores, seeds 42–46. Values are means over seeds on test.
+
+| Task | Method | AUC | Recall | False alarms per seed | Verdict |
+| --- | --- | ---: | ---: | --- | --- |
+| Cooler | z-score | 0.995 | 1.00 | 0.58, 0.03, 0.05, 0.00, 0.20 | inconclusive |
+| Cooler | Isolation Forest | 0.996 | 1.00 | 0.65, 0.07, 0.10, 0.01, 0.00 | inconclusive |
+| Valve | z-score | 0.438 | 0.09 | 0.03, 0.03, 0.01, 0.39, 0.09 | no separation |
+| Valve | Isolation Forest | 0.397 | 0.09 | 0.06, 0.01, 0.01, 0.59, 0.08 | no separation |
+| Pump leakage | z-score | 0.617 | 0.21 | 0.10, 0.29, 0.01, 0.03, 0.03 | no separation |
+| Pump leakage | Isolation Forest | 0.522 | 0.21 | 0.23, 0.03, 0.00, 0.03, 0.00 | no separation |
+| Accumulator | z-score | 0.787 | 0.39 | 0.07, 0.02, 0.07, 0.00, 0.01 | inconclusive |
+| Accumulator | Isolation Forest | 0.877 | 0.26 | 0.01, 0.01, 0.04, 0.00, 0.01 | detected |
+
+Reading, by the rule fixed beforehand:
+
+- **Cooler:** the ranking is essentially perfect (AUC about 0.995 for both methods, for
+  both degraded levels), but the verdict is inconclusive because the validation threshold
+  failed on some seeds (false alarms up to 58–65% on test when the few normal
+  validation groups did not represent the normal test groups). Separability is clear;
+  the 95th-percentile threshold on so few groups is not reliable.
+- **Accumulator:** only the Isolation Forest passes (AUC 0.88, false alarms at most 4%),
+  with recall of 26% at the threshold; the slight level (115 bar) is the hardest (AUC 0.83).
+  The z-score is inconclusive (AUC 0.79).
+- **Valve and pump leakage:** no separation. The valve AUC is below 0.5 for both methods,
+  meaning degraded cycles look slightly more normal than normal ones with these
+  whole-cycle statistics. Pump leakage is near chance for the forest.
+- Normal for one component includes any state of the other three, so other faults are
+  nuisance variation; this probably explains part of the weak results, and is a property
+  of the task, not proof that the faults are undetectable (published work uses
+  supervised models and richer features).
+
+Limits: one test rig and one campaign with induced stepwise faults, so this shows
+separability, not generalisation to other machines; with 9–12 normal test groups the
+per-seed false-alarm rate is noisy. The z-score baseline is not clearly worse overall
+(better on pump leakage), so the forest is not shown to be superior. Nothing was tuned
+on the test; any change becomes a new numbered protocol.

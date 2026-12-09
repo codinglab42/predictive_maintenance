@@ -123,7 +123,11 @@ sempre nuove directory di output. I risultati C-MAPSS e IMS sono esplorativi
   evento/sano < 1; 1 evento su 2 rilevato da IF in 4 seed su 5, vicino al caso).
   Conclusione: smettere di iterare su MetroPT-3 sullo stesso test; passare a
   Hydraulic Systems o CARE.
-- Poi: Hydraulic Systems, CARE, causRCA (vedi sezione dataset sotto).
+- **Hydraulic Systems** (protocollo sez. 8, eseguito senza tuning, risultati in
+  `docs/predictive-maintenance-results.md`): cooler AUC ~0.995 ma soglia instabile
+  (inconclusivo); accumulatore rilevato solo da IF (AUC 0.88); valvola e perdita
+  pompa nessuna separazione. Output in `data/processed/evaluation/hydraulic-anomaly`.
+- Poi: CARE, causRCA (vedi sezione dataset sotto).
 - Rilevare uno stato anomalo non equivale a prevedere un guasto futuro;
   verificare licenze e disponibilità prima di usare o ridistribuire dati.
 
