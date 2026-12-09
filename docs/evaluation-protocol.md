@@ -709,3 +709,84 @@ python scripts/benchmark_hydraulic_anomaly.py --protocol 3 \
   --output-dir data/processed/evaluation/hydraulic-anomaly-v3-confirm \
   --seeds 101 102 103 104 105 106 107 108 109 110
 ```
+
+## 9. CARE to Compare: wind turbine SCADA anomaly detection
+
+Status: **proposal, written before any detector was run on this data.** Only the file
+structure, the event table and status counts were inspected (they are quoted below as
+reasons for design choices; no sensor values were scored).
+
+- **Data:** CARE to Compare v6 (Fraunhofer IEE, Zenodo 15846963, CC BY-SA 4.0), zip
+  sha256 `ca61379e98956d891041ad45c885109bd8a14199fde0688d0184a11c2d4194f1`
+  (md5 matches Zenodo), stored in `/mnt/shared/predictive-maintenance/raw/care`. 95
+  datasets of 10-minute SCADA averages, each with about one year of `train` rows followed
+  by a `prediction` period that contains exactly one event: an anomaly (a labelled
+  window leading up to a failure) or normal behaviour. Version 5 was downloaded first and
+  discarded: v6 corrects units and event descriptions.
+- **Farms and their role (fixed now):** **Farm B** (offshore, 15 datasets, 6 anomalies and
+  9 normal, 257 columns) is the **primary** evaluation. **Farm A** (onshore, 22
+  datasets, 12 anomalies and 10 normal, 86 columns) is **secondary**, for the reason
+  below. **Farm C** (58 datasets, 957 columns) is **not touched** here and is reserved as
+  an untouched confirmation set for a later run of the unchanged protocol.
+- **Why farm A is secondary:** `status_type_id` there comes from the failure logbook. In
+  the prediction period, 86% of rows inside anomaly events have an abnormal status
+  (downtime, service) against 0% in normal events, so a detector that notices a stopped
+  turbine, or the status flag itself, looks excellent without detecting anything
+  developing. In farm B it is 5.7% against 5.4% (anomaly against normal datasets), so
+  status is not a shortcut. For farm A a status baseline is reported and the
+  verdicts are read against it.
+- **Per-dataset models, no cross-dataset leakage:** every dataset is its own task. Fit
+  on that dataset's own `train` rows with status 0 or 2 (normal operation or idling, as
+  the data providers define), score the `prediction` rows. Nothing is shared between
+  datasets, so no random split is used and the time order is respected. Several datasets
+  belong to the same turbine (`asset_id`), so datasets are not independent: asset
+  counts are reported.
+- **Features (no labels):** the 10-minute `_avg` columns only, because the data providers
+  state that Min, Max and Std are often implausible; sensors flagged `is_angle` or
+  `is_counter` are excluded (wraparound, accumulation), and columns constant over the
+  training rows are dropped. This gives 56 features in farm B and 42 in farm A (per
+  `feature_description.csv`). Missing values: none were found in a first pass of two
+  datasets; if present, they are filled with the training median and the share reported.
+  Standardisation uses training rows only.
+- **Detectors:** Isolation Forest (100 trees, `n_jobs=1`, seeds 42–46) and a z-score
+  baseline (maximum absolute z over features, as in section 8). For farm A also a
+  **status baseline** (score 1 when `status_type_id` is not 0 or 2) and, in all farms, a
+  no-alarm reference.
+- **Score and threshold:** the row score is the trailing mean over 144 rows (one day) of
+  the detector score, computed on the full time series. The threshold is the 99th
+  percentile of out-of-fold smoothed scores of the normal-status training rows: the
+  training rows are cut into **5 contiguous time blocks**; each block is scored by a
+  model fitted on the other four, so the threshold reflects seasons the model has not
+  seen. The final model is fitted on all normal-status training rows. Event labels are
+  never used.
+- **Alarm and detection:** an *alarm episode* is at least 144 consecutive rows (one
+  day) at or above the threshold. In an anomaly dataset the event is *detected* if an
+  episode overlaps the labelled event window (from its start to its end); the time from
+  the first row of the episode to the event start is reported (negative = before the
+  event start). In a normal dataset, any episode in the prediction period is a *false
+  alarm*.
+- **Reported per farm, detector and seed:** detected anomalies (TPR), normal datasets with
+  a false alarm (FPR), dataset-level AUC with the maximum smoothed score over the
+  prediction period (anomaly against normal datasets), the alarm-row fraction inside event
+  windows of anomaly datasets against the alarm-row fraction in normal datasets' event
+  windows and their ratio, the lead time, per-dataset outcomes, and the training-row
+  counts. For farm A the analysis is repeated on status 0 or 2 rows only, and the number
+  of event rows kept is stated.
+- **Interpretation, fixed now:** per farm and detector (mean of seeds for the forest),
+  *positive evidence* only if all hold: dataset-level AUC at least 0.8; TPR at least 0.5;
+  FPR at most 0.2; alarm-row ratio at least 5. *No skill* if the AUC is below 0.65 or TPR
+  is not above FPR. Otherwise inconclusive. With 6 anomaly and 9 normal datasets in farm B
+  a single dataset moves TPR by 17 and FPR by 11 points, so even a pass is weak evidence
+  and the counts are reported next to every rate. In farm A, a result is not credited if
+  the status baseline reaches an equal or higher AUC. Farm C is the intended replication.
+- **Limits stated in advance:** one year of training per dataset can hide seasonal
+  behaviour; operating conditions (wind, power) are not modelled separately and may be
+  flagged as anomalies; labelled windows are logbook-derived; the data are anonymised so
+  turbine type, site and calendar are unknown; farm B has only 6 anomalies.
+- **No tuning on results:** every number above (smoothing 144, percentile 99, 5 blocks,
+  episode length 144, features) is fixed now; any change becomes a numbered new protocol.
+
+```bash
+python scripts/benchmark_care_anomaly.py --farms B A \
+  --output-dir data/processed/evaluation/care-anomaly --seeds 42 43 44 45 46
+```
