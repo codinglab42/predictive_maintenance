@@ -1,0 +1,409 @@
+# Predictive maintenance evaluation protocol
+
+This protocol specifies how to compare models for predictive maintenance; it
+does not implement a benchmark or establish industrial performance. The
+existing [library performance benchmarks](https://github.com/codinglab42/machineLearning#performance-benchmarks) measure
+training and inference on synthetic tasks and are not evaluations under this
+protocol.
+
+## 1. Define the experiment before running it
+
+For each dataset and task, record the dataset source, version and checksum;
+asset and sensor identifiers; timestamps and sampling frequency; operating
+regimes; missing data; and any preprocessing already applied by the provider.
+Document the failure definition and event times, label source and quality,
+the prediction horizon, and whether each trajectory is run-to-failure or
+right-censored. Describe differences between assets and sensors and any known
+data contamination. Synthetic datasets must include their generator, parameters
+and seeds. Do not treat synthetic labels or proxy failure labels as verified
+industrial failures.
+
+Before inspecting test results, specify:
+
+- The deployment question, target, unit of prediction and input window; the
+  information and labels available at each prediction and training time.
+- The exact train, validation and test split rules, asset IDs, time boundaries,
+  window stride, purge/embargo rule, seeds and treatment of censored records.
+- Models, feature sets, baselines, search space, selection metric, threshold
+  selection rule, and which aggregate and subgroup metrics will be reported.
+- For alarm evaluation, the event matching window, minimum useful lead time,
+  alert deduplication/cooldown and false-alarm budget. Choose these from the
+  intended operational scenario, not the test results.
+
+Record assumptions and deviations; if the dataset cannot support a task or an
+independent split, report the limitation instead of claiming a valid result.
+Use more than one public or synthetic dataset when drawing conclusions beyond a
+single scenario. Keep results for different datasets separate.
+
+## 2. Split without leakage
+
+Evaluate these questions separately; do not combine their scores into one
+estimate:
+
+1. **Future on observed assets.** For each eligible asset, train on earlier
+   observations, validate on later observations and test on still later
+   observations. Use chronological cutoffs, optionally repeated as rolling
+   origins. A test asset must have training history available under the stated
+   deployment assumptions.
+2. **Unseen assets.** Assign whole assets to disjoint train, validation and
+   test groups. Use only data and labels available at the training cutoff;
+   record time boundaries and account for time-dependent effects. If adapting
+   to an unseen asset using its initial history is allowed, describe it as a
+   separate scenario and use only history available before each prediction.
+
+Split raw trajectories before constructing windows. For each window, track its
+asset, feature interval, prediction time, target interval and label
+availability time. No training or validation information may use a label
+unavailable at the corresponding model-training or selection cutoff. Purge
+windows whose feature or target intervals cross a split boundary or overlap
+information reserved for a later split; add an embargo where necessary for
+overlapping windows, target horizons or delayed labels. Specify interval
+boundary conventions and the gap in time or samples. Never allow the same
+source observations or failure event to leak across partitions.
+
+Fit imputation, scaling, feature selection and any learned preprocessing on
+the training portion of each split only; apply the fitted transformations to
+validation and test. Features and per-asset normalization must use only
+information available at prediction time. Hyperparameter selection, early
+stopping, model choice, alarm smoothing and thresholds use validation only.
+Freeze the selected pipeline before evaluating the held-out test; if the test
+influences a decision, label that analysis exploratory and use a new
+independent test for a confirmatory claim. Out-of-bag estimates are
+diagnostics, not substitutes for these temporal or asset-held-out tests.
+
+## 3. Tasks, metrics and baselines
+
+Compare all applicable models and baselines on the same splits, eligible
+prediction times and target definitions. Fit any baseline parameters using
+training data only. Report support counts and class/event prevalence, per-split
+and per-asset results, and the aggregation method; do not treat overlapping
+windows as independent assets. Report variability across independent splits,
+assets or runs where feasible, and distinguish it from timing variation.
+
+### Failure classification
+
+Define the positive event and forecast horizon explicitly. Report precision,
+recall and F1 at a threshold selected on validation, plus the confusion
+matrix and class prevalence. For rare positives also report a precision-recall
+curve and its area: state whether this is average precision or trapezoidal
+PR-AUC, since the definitions differ. Compare with a constant probability or
+majority-class predictor fitted on training, and a simple supervised baseline
+when applicable.
+
+If a split lacks a class or a metric denominator is zero, report the metric as
+undefined with the relevant counts and reason; do not silently replace it with
+a success-shaped value. Report scores separately from thresholded predictions
+and do not call scores calibrated without an appropriate validation.
+
+### Remaining useful life (RUL)
+
+Define the target units, reference failure time, prediction times and any
+target cap. Report MAE and RMSE in target units, plus separate overestimation
+and underestimation counts and error magnitudes. Use a constant predictor
+fitted on training as a baseline. Describe whether results weight windows or
+assets equally and report both when their interpretations differ.
+
+Do not treat a censored trajectory's end as a failure. Exclude censored
+observations from metrics requiring exact RUL unless a suitable censored-data
+method is explicitly defined; report exclusions and their effect on scope. Use
+an asymmetric metric such as PHM08 only when its penalty matches the
+operational decision; document the formula, units and direction of errors.
+
+### Anomaly detection
+
+Use continuous anomaly scores and state their direction. Select threshold,
+optional smoothing and confirmation rules on validation according to a
+predeclared false-alarm budget; freeze them for test. Define healthy intervals,
+event onset and the allowed detection window. Count independent alerts after
+the stated deduplication/cooldown rule, specify how alerts match events, and
+report false alarms per unit of monitored healthy time, missed events and
+detection delay or lead time. Report the number of events and monitored time;
+if either denominator is zero, mark the affected metric undefined.
+
+Include a simple training-derived threshold baseline and, where appropriate,
+a no-alarm baseline. Report results by operating regime and asset when
+possible, and discuss contamination of the nominally healthy training and
+validation data. Unlabelled data alone cannot establish missed-event rates:
+report those only when independently identified events are available.
+
+## 4. Run and report
+
+For each run, preserve the experiment configuration, dataset checksums or
+generator settings, split assignments, excluded windows and reasons, feature
+and label definitions, fitted preprocessing, seeds, model parameters and
+selected thresholds. Record the repository revision and local modifications,
+library and dependency versions, platform, hardware, thread settings and build
+options. Save predictions, ground truth where available, and enough metadata to
+recompute metrics without refitting. Note any nondeterministic components.
+
+Report per-split results and a clearly defined summary for each dataset, task
+and deployment question, including baseline comparisons, support counts and
+undefined metrics. Measure fit time and inference cost or latency separately,
+with batch size, warm-up, repetitions and measurement scope stated; do not
+compare incompatible measurements. Explain label quality, censoring, data
+coverage, sensitivity to splits and remaining limitations. A lab or synthetic
+result is not evidence that an alarm or maintenance decision is safe in a
+real plant.
+
+## 5. Exploratory NASA classification
+
+The separate `benchmark_nasa_classification.py` evaluates held-out assets on
+two NASA-hosted datasets. These experiments do not estimate prediction on the
+future of an already observed asset: the retrospective labels require the
+eventual failure or experiment outcome. Models use the same fixed baseline,
+Decision Tree and Random Forest configurations as the synthetic example;
+thresholds maximize validation F1. No learned scaling or per-asset baseline
+normalization is applied. Each seed has an original run and a control with
+training labels permuted within each training asset. Validation and test labels
+are unchanged. This control is diagnostic, not proof of no leakage.
+
+Run from the root of this application project using its Python 3.11
+environment. The application loader uses an installed `ml_core` or the sibling
+`machineLearning/build-dev` or `build` directory. Pass explicit input
+directories and new output directories:
+
+```bash
+python scripts/benchmark_nasa_classification.py \
+  --dataset cmapss --data-dir /path/to/cmapss \
+  --horizon 30 --seeds 42 43 44 45 46 \
+  --output-dir data/processed/evaluation/nasa-cmapss-fd001
+
+python scripts/benchmark_nasa_classification.py \
+  --dataset ims --data-dir /path/to/ims-feature-cache \
+  --seeds 42 43 44 45 46 --output-dir data/processed/evaluation/nasa-ims-proxy
+```
+
+For **C-MAPSS FD001**, positive means RUL at most 30 cycles, evaluated before
+failure. Of the official training engines, a seeded 80% are used for fitting
+and 20% for validation. Each validation engine contributes one retrospectively
+selected prefix with RUL drawn uniformly from 1 to 125 cycles (limited by its
+length); this artificial distribution need not match deployment or test.
+The official test uses the final available observation and supplied RUL for
+each engine. Engine IDs and time are excluded from model features. The
+simulated trajectories lack a shared calendar, so this is an offline fleet
+comparison assuming training failures have already been observed.
+
+For **IMS**, the input consists of existing `ims_train_features.npz` and
+`ims_test_features.npz` caches. They are read only; feature extraction from
+raw vibrations is not reproduced here. Training uses `1st_test`, validation
+`2nd_test` and test `3rd_test`, checking their chronological ordering and
+bearing identities. The loader checks that cached labels match the existing
+proxy policy: the final 25% of each documented failed bearing is positive,
+and other observed samples are negative. These are retrospective proxy
+labels, not verified failure-onset times; nonfailed bearings are censored at
+the end of the experiment. Only one failed bearing is present in IMS
+validation and one in test.
+
+Each output has a `summary.json` and per-seed, per-control reports and CSVs
+containing split assignments, true labels and evaluation scores. The C-MAPSS
+seeds change training/validation engine membership and validation prefixes;
+the IMS split is fixed and only model/control randomness changes. Seeds reuse
+the same official or experimental test set, so their range is descriptive,
+not independent test uncertainty. The official C-MAPSS test and the IMS test
+experiment have also been used in prior exploratory analyses; do not treat
+these results as fresh confirmatory estimates. Report the two datasets
+separately. Neither simulated engines nor accelerated laboratory bearings
+validate an industrial alarm policy.
+
+### Exploratory robustness follow-up
+
+The separate `evaluate_nasa_robustness.py` compares IMS cached features with
+independently computed statistics for the first, middle and last raw
+acquisition of each experiment and all four bearings. It checks all raw
+timestamps against the cache, but does **not** reproduce every acquisition.
+It reports per-bearing feature quantiles, extrema and proxy prevalence; the
+loader rejects non-finite cached values.
+
+The comparison excludes the first 30 acquisitions of every bearing from
+both conditions. One condition uses raw features; the other subtracts the
+mean and divides by the population standard deviation of those first 30
+observations for each bearing and feature, replacing zero standard deviations
+with 1. This is a separate adaptation scenario requiring the initial history;
+there are no scores during warm-up. The same models and validation-only F1
+threshold rule are used in each condition. The report retains the fitted
+baselines, per-bearing scores, confusion matrices and proxy-label metrics.
+
+Three rotations assign one entire IMS experiment each to training, validation
+and test. The first is chronological; the others train or select using later
+experiments and are **not** deployment simulations. They describe sensitivity
+to the experiment, not independent samples or confirmatory performance. A
+proxy episode is a contiguous run of positive predictions in acquisition
+order; its start is counted according to the proxy label at that point. Gaps
+do not break runs, there is no cooldown or event matching, and starts in a
+proxy-negative interval are not verified real false alarms.
+
+The same command summarizes the validation engine IDs, selected prefixes,
+positive counts and thresholds from existing C-MAPSS runs, without retuning
+on their test results. Its source reports and prediction files are hashed.
+The previously viewed tests remain exploratory; these analyses cannot make
+them fresh holdouts.
+
+```bash
+python scripts/evaluate_nasa_robustness.py \
+  --data-dir /path/to/ims-feature-cache --raw-dir /path/to/ims-raw \
+  --cmapss-reports data/processed/evaluation/nasa-cmapss-fd001 \
+  --output-dir data/processed/evaluation/nasa-robustness --seed 42
+```
+
+The output directory must be new. It contains a summary and one report and
+prediction CSV per rotation and preprocessing condition. C-MAPSS summaries
+require the per-seed `original/report.json` and `predictions.csv` from the
+earlier NASA benchmark.
+
+### Exploratory C-MAPSS RUL
+
+`benchmark_cmapss_rul.py` reuses the FD001 engine groups and validation
+prefixes above, but predicts uncapped remaining cycles instead of a binary
+label. The final available official-test observation is used for each engine;
+no censored trajectory end is treated as its failure. The constant baseline
+is the mean RUL of all training cycles; fixed Decision Tree and Random Forest
+regressors use the same features and training rows. No model or parameter is
+selected on test. Reported MAE, RMSE, over/underestimation counts and
+conditional mean magnitudes use one evaluation observation per engine.
+The same metrics are also reported by true RUL band: 1–30, 31–60, 61–90
+and over 90 cycles. Signed error is prediction minus true RUL; positive values
+are overestimates. Empty bands are explicitly marked undefined. These bands
+are a retrospective diagnostic, not information available at prediction time.
+
+The same previously inspected official test is reused for every seed, so
+these are exploratory results, not an independent confirmation or confidence
+interval. Training weights cycles rather than engines equally; validation
+prefixes have an artificial distribution and use eventual failure times
+offline. The simulated dataset has no shared fleet calendar.
+See the [exploratory results](./predictive-maintenance-results.md) for a
+versioned summary of the RUL and synthetic anomaly runs.
+
+```bash
+python scripts/benchmark_cmapss_rul.py \
+  --data-dir /path/to/cmapss --output-dir data/processed/evaluation/cmapss-rul \
+  --seeds 42 43 44 45 46
+```
+
+### Synthetic anomaly baseline
+
+`benchmark_synthetic_anomaly.py` uses only the `gradual` synthetic generator:
+its degradation component begins at step 41 of each 64-step cycle and failure
+occurs at step 63. This known onset is synthetic ground truth, not a real
+failure annotation. For each existing observed-asset and unseen-asset split,
+fit the mean and population standard deviation of the five-step window mean
+using only training windows ending before onset. The score is the absolute
+z-score relative to that training-healthy distribution; compare it with a
+no-alarm baseline. The availability of reliably healthy training intervals is
+an explicit oracle assumption in this example.
+
+Select the score threshold on validation only: maximize detected events subject
+to at most **0.01 false episode starts per healthy prediction step**, breaking
+ties by fewer false episodes and then the higher threshold. A consecutive run
+of above-threshold predictions is an episode. A start before onset is a false
+alarm; a start from onset until immediately before failure detects the event.
+An episode starting before onset and continuing through it is not also a
+detection. There is no cooldown. The first four steps and failure step are not
+monitored; report event counts, false starts per monitored healthy step and
+delay from onset for detected events. Test is not guaranteed to satisfy the
+validation budget. Steps are not physical time units, and the small synthetic
+splits and five seeds do not establish industrial performance. This baseline
+is not an Isolation Forest or a validation of an unsupervised model in the
+library.
+
+```bash
+python scripts/benchmark_synthetic_anomaly.py \
+  --output-dir data/processed/evaluation/synthetic-anomaly --seeds 42 43 44 45 46
+```
+
+Both commands require new output directories and save per-seed reports and
+prediction CSVs alongside summaries. Reports record data and source hashes,
+split and threshold details, and environment information.
+
+## 6. Synthetic executable example
+
+The initial benchmark is a synthetic **failure classification** example, not
+an implementation of all tasks or evidence of generalization to real assets.
+After building or installing the Python bindings, run from this project's
+root with its compatible Python 3.11 environment:
+
+```bash
+python scripts/benchmark_predictive_maintenance.py \
+  --seed 42 --output-dir data/processed/evaluation/predictive-maintenance-example
+```
+
+The output directory must not already exist. The script writes `report.json`
+and one CSV per scenario. Each CSV records asset, cycle, window and target
+times, labels, features and split assignments, including excluded samples;
+training rows include the labels used for fitting, while validation and test
+rows contain model scores and thresholded predictions.
+The report includes the generator and sample hashes, configuration, revision,
+binding hash, thresholds, confusion matrices, precision, recall, F1, average
+precision and precision-recall points, both overall and per asset. It also
+records undefined metrics and single-run fit and batched inference timings.
+
+The default `gradual` generator creates five independent run-to-failure cycles
+for each of 12 assets, with one failure at the final step of every 64-step cycle. Features
+use a five-step window; the label is positive when failure occurs in the next
+four steps. The first four steps and the failure step of each cycle are not
+prediction times. Windows and targets never cross cycle boundaries. All assets
+share the same synthetic clock: cycles 0-2 are training, cycle 3 validation,
+and cycle 4 test. In the unseen-asset scenario, a seeded 8/2/2 asset split
+also excludes all other cycles of each group. The training and selection
+cutoffs are the starts of cycles 3 and 4, respectively.
+
+The constant-probability baseline is fitted on training prevalence. A
+Decision Tree and a Random Forest use fixed configurations; each model's
+threshold maximizes F1 on validation, with the highest threshold breaking
+ties. No hyperparameter search, model selection, normalization or adaptation
+to unseen assets is performed. Scores are not claimed to be calibrated.
+The command above runs one seed and one split per scenario. Timings are a
+single measurement without warm-up;
+the report records nearby CMake cache options when available, but the cache
+may not match the compiled binding. Verify the build configuration separately.
+These limitations prevent broader performance conclusions.
+
+### Repeated splits and negative control
+
+To run paired original and shuffled-label experiments across several seeds and
+two chronological cutoffs, use a new output directory:
+
+```bash
+python scripts/benchmark_predictive_maintenance.py \
+  --seeds 42 43 44 45 46 \
+  --output-dir data/processed/evaluation/predictive-maintenance-repeated
+```
+
+For each seed the script tests both 2 and 3 training cycles, followed by one
+validation and one test cycle. Later cycles, if any, are excluded. The seed
+changes the generated observations, model random state and unseen-asset
+assignment together; these effects are not separated. Each run checks window
+and target bounds, label availability, event isolation and the scenario's
+asset constraints before training.
+
+The control permutes **training labels only**, separately within each
+asset-cycle and with a recorded deterministic seed. Features, validation and
+test labels remain unchanged. Models are trained again and their thresholds
+are selected on the same validation split. The control disrupts the
+training-time association, but is diagnostic rather than a proof that leakage
+is absent: overlapping windows and validation-based threshold selection can
+still produce apparent signal by chance.
+
+`summary.json` reports each paired test result and the mean, minimum and maximum
+for original results, shuffled results and their paired differences, grouped
+by cutoff, scenario, model and metric. Undefined values are counted and
+excluded from those descriptive aggregates. Individual runs retain their CSVs
+and full reports. Runs share trajectories or split structure and are not
+independent confidence samples.
+
+### Second synthetic dataset
+
+The `regime_shift` dataset retains the same assets, failure schedule, split
+rules and target, but generates different signals: alternating operating
+regimes, randomly varying degradation onset, higher noise and random spikes.
+Run it separately using the same seeds:
+
+```bash
+python scripts/benchmark_predictive_maintenance.py \
+  --dataset regime_shift --seeds 42 43 44 45 46 \
+  --output-dir data/processed/evaluation/predictive-maintenance-regime-shift
+```
+
+Keep its summaries separate from `gradual`. Both datasets use the same
+simplified failure schedule and feature construction, and neither represents
+real plant data. Results from these two synthetic scenarios are not industrial
+validation.

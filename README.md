@@ -10,6 +10,16 @@ I dati provengono da prove accelerate di laboratorio, non da macchine in
 produzione. Le metriche sono una verifica tecnica della pipeline e non
 dimostrano prestazioni industriali.
 
+## Benchmark di valutazione
+
+I benchmark specifici della manutenzione predittiva, inclusi classificazione
+IMS e C-MAPSS, regressione RUL e anomalie sintetiche, sono in `scripts/` e
+usano il motore `ml_core` del progetto `machineLearning`. Il
+[protocollo](docs/evaluation-protocol.md) descrive dati, comandi, split e
+limitazioni; il [riepilogo](docs/predictive-maintenance-results.md) conserva
+i risultati esplorativi RUL e anomalie. I benchmark usano directory di output
+nuove e non rigenerano i modelli o le cache canoniche della pipeline.
+
 ## Architettura della pipeline
 
 - **Dati e preprocessing:** sei feature vibrazionali per acquisizione, auto-zero
