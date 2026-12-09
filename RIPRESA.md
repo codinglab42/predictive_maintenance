@@ -140,7 +140,12 @@ sempre nuove directory di output. I risultati C-MAPSS e IMS sono esplorativi
   (AUC 1.0 ma FA>10% in 2 seed su 10 -> inconcludente) e perdita pompa IF (AUC 0.83, >=0.8 in
   7 seed su 10 -> inconcludente). Hydraulic chiuso; prossimo passo CARE.
   Output in `data/processed/evaluation/hydraulic-anomaly-v3-confirm`.
-- Poi: CARE, causRCA (vedi sezione dataset sotto).
+- **CARE** v6 (protocollo sez. 9/9.1, un run senza tuning, `scripts/benchmark_care_anomaly.py`,
+  dati in `/mnt/shared/predictive-maintenance/raw/care`, solo parchi A e B estratti, C
+  riservato come conferma): farm B nessuna rilevazione (0/6 anomalie, 0/9 falsi allarmi,
+  nessuna abilita); farm A la baseline status da sola prende 12/12 (AUC 1.0) e i detector
+  non sono accreditati. Licenza CC BY-SA 4.0. Output in `data/processed/evaluation/care-anomaly`.
+- Poi: causRCA, eventuale protocollo 2 CARE (soglia meno conservativa, da valutare su farm C) (vedi sezione dataset sotto).
 - Rilevare uno stato anomalo non equivale a prevedere un guasto futuro;
   verificare licenze e disponibilità prima di usare o ridistribuire dati.
 

@@ -371,3 +371,50 @@ accumulator, perfect ranking for the cooler (with an unreliable threshold), bord
 separability for pump leakage, and no separation for the valve with these whole-cycle
 statistics. All of this concerns one test rig with induced faults; it is not evidence for
 field data. The next step is a different dataset (CARE), not more iterations here.
+
+## CARE to Compare (wind turbines, v6)
+
+Protocol: [sections 9 and 9.1](./evaluation-protocol.md#9-care-to-compare-wind-turbine-scada-anomaly-detection),
+run once as written, no tuning: one model per dataset trained on that dataset's own
+normal-status year, smoothed over one day, threshold at the 99th percentile of 5-block
+out-of-fold scores, alarm episode of at least one day. Farm B (6 anomaly and 9 normal
+datasets) is the primary evaluation, farm A (12 and 10) the secondary one; farm C was not
+opened. Isolation Forest means over seeds 42–46; the z-score is deterministic.
+
+| Farm | Detector | Dataset AUC | Anomalies detected (TPR) | Normal datasets with false alarm (FPR) | Alarm rows in event windows: anomaly / normal | Verdict |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| B | z-score | 0.778 | 0 of 6 (0.00) | 0 of 9 (0.00) | 0.3% / 0.0% | no skill |
+| B | Isolation Forest | 0.696 | 0 of 6 (0.00) | 0 of 9 (0.00) | 0.1% / 0.0% | no skill |
+| A | status baseline | 1.000 | 12 of 12 | 0 of 10 | - | reference |
+| A | z-score | 0.517 | 2 of 12 (0.17) | 0 of 10 | 9.8% / 0.0% | no skill, not credited |
+| A | Isolation Forest | 0.647 | 1.4 of 12 (0.12) | 0 of 10 | 2.4% / 0.0% | no skill, not credited |
+
+Reading, by the rule fixed beforehand:
+
+- **Farm B (primary): no detection at all.** Neither detector raised a day-long alarm in any
+  of the 6 anomaly events (the forest had a single episode, in one dataset and one seed,
+  outside its event), and none in the 9 normal datasets. The detectors were quiet, not
+  noisy: the 99th-percentile out-of-fold threshold, with one day of smoothing, is above
+  every smoothed prediction score. The dataset-level AUC of the z-score (0.78) shows the
+  maximum score of anomaly datasets tends to be higher than that of normal ones, but with
+  6 against 9 datasets this is within noise (one dataset changes the AUC by 0.02 to 0.1)
+  and it never crossed an alarm threshold, so by the rule this is **no skill**, not
+  evidence of separation. The status 0/2 restriction does not change this (AUC 0.72
+  and 0.54).
+- **Farm A (secondary): the status baseline is perfect.** Reading the turbine status flag
+  alone detects all 12 anomaly events and has no false alarm in 10 normal datasets (AUC
+  1.00): in this farm the labels are derived from the failure logbook, so the benchmark is
+  mostly a status benchmark, as anticipated in advance. The detectors are far below it
+  (z-score 2 of 12, forest about 1 of 12) and are not credited. Restricted to status 0/2
+  rows there is only one evaluable anomaly dataset (no other has 144 or more normal-status
+  rows in its event window), so no conclusion can be drawn from that analysis.
+- No false alarms anywhere, so the false-alarm side of the budget holds, but at the cost of
+  essentially no detections.
+
+Limits: per-dataset models trained on one year of one turbine, with wind and power
+conditions not modelled separately; 6 anomalies in the primary farm; datasets of the same
+turbine are not independent; farm C (58 datasets) is still untouched and remains the
+intended replication. Nothing was tuned: the protocol parameters (99th percentile, one-day
+smoothing and episodes, five blocks, 56 and 42 average-only features) are the ones fixed
+beforehand. A less conservative threshold or an operating-condition model would be a
+new numbered protocol evaluated on farm C, not a tweak of this run.
