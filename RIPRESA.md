@@ -92,6 +92,115 @@ committate, incluse quelle dell'integrazione dell'albero: preservarle.
    test. Un eventuale regressore richiede prima un target continuo appropriato
    e una valutazione dedicata.
 
+## Benchmark e dataset (9 dicembre 2026)
+
+Protocollo: `docs/evaluation-protocol.md`; riepilogo versionato dei risultati:
+`docs/predictive-maintenance-results.md`. Gli output completi (report JSON e
+CSV per seed) sono in `data/processed/evaluation/`, ignorata da Git; usare
+sempre nuove directory di output. I risultati C-MAPSS e IMS sono esplorativi
+(test già osservati, seed non indipendenti); le etichette IMS sono proxy.
+
+- **Anomalie sintetiche con Isolation Forest** (5 seed, medie test): asset
+  osservati z-score recall 0,35 e 0,0068 falsi episodi per passo sano, IF 0,45
+  e 0,0131; asset nuovi (2 eventi per seed) z-score 0,20/0,0081, IF 0,30/0,0243.
+  Su asset osservati IF supera il budget 0,01 sul test in 3 seed su 5: non è
+  un miglioramento dimostrato a parità di falsi allarmi.
+- Su FD001 la Random Forest RUL sovrastima spesso nella fascia 1–30 cicli
+  (errore medio firmato +12,33): diagnosi retrospettiva, non causale.
+- Prossimi benchmark, in ordine: vedi la sezione dataset sotto.
+- Rilevare uno stato anomalo non equivale a prevedere un guasto futuro;
+  verificare licenze e disponibilità prima di usare o ridistribuire dati.
+
+## Dataset pubblici: valutazione e priorità
+
+La lista originale è in `/mnt/shared/predictive-maintenance/datasets.txt`.
+Il motore resta indipendente dai singoli dataset.
+
+1. **Dati già disponibili**: sfruttare C-MAPSS, IMS, FEMTO/PRONOSTIA e
+   XJTU-SY prima di aggiungere nuove pipeline. C-MAPSS è simulato; IMS usa
+   etichette proxy, non onset di guasto verificati. FEMTO-ST ha realizzato
+   PRONOSTIA: non è un dataset originario NASA. Nella challenge FEMTO i sei
+   bearing di training sono run-to-failure, mentre gli undici di test sono
+   troncati. Non usare test già osservati come conferma indipendente.
+2. **[MetroPT-3](https://archive.ics.uci.edu/dataset/791/metropt%2B3%2Bdataset)**:
+   dati operativi reali di un compressore ferroviario, utili per un successivo
+   benchmark temporale di anomalie. I rapporti di manutenzione non sono
+   etichette puntuali verificate: definire e documentare le finestre evento.
+   La documentazione riporta frequenze discordanti: controllare i timestamp
+   prima di calcolare metriche per unità di tempo.
+3. **[Hydraulic Systems](https://archive.ics.uci.edu/dataset/447/condition%2Bmonitoring%2Bof%2Bhydraulic%2Bsystems)**:
+   banco prova reale controllato con stati graduati di diversi componenti,
+   utile per classificazione e anomaly detection. Le condizioni annotate
+   non implicano necessariamente run-to-failure o onset noti; i risultati
+   su un banco non dimostrano prestazioni su una flotta industriale.
+4. **[AI4I 2020](https://archive.ics.uci.edu/dataset/601/ai4i%2B2020%2Bpredictive%2Bmaintenance%2Bdataset)**:
+   sintetico e leggero, adatto a smoke test di classificazione, categoriche
+   e sbilanciamento. Non usare gli indicatori delle modalità di guasto come
+   feature per predire `Machine failure`: sarebbe leakage. Le modalità
+   possono sovrapporsi e non vanno assunte mutuamente esclusive.
+5. **[SCANIA Component X](https://researchdata.se/en/catalogue/dataset/2024-34/1)**:
+   flotta reale con misure e riparazioni, interessante per split per veicolo
+   ma più complessa. La versione consultata risulta deprecata: verificare
+   versione corrente, disponibilità e presenza delle etichette di test prima
+   di pianificare un benchmark confermativo.
+
+Altri candidati: **Azure PdM** è sintetico e adatto a test end-to-end con
+telemetria ed eventi, evitando join che introducano informazioni future;
+**[APS Scania](https://archive.ics.uci.edu/dataset/421)** è reale e utile
+per classificazione sbilanciata e costi asimmetrici, ma i negativi sono
+camion con guasti non APS, non necessariamente sani, e non va presunta una
+cronologia per asset. **[CWRU](https://engineering.case.edu/bearingdatacenter/download-data-file)**
+contiene vibrazioni con difetti indotti: separare le acquisizioni prima di
+creare finestre e non interpretarlo automaticamente come benchmark RUL.
+**PHM Challenges** è una famiglia di competizioni, da valutare per anno.
+**Pneuma** è molto grande: l'articolo lo descrive come pubblico, ma download
+e licenza non sono ancora stati verificati.
+
+### Ulteriori dataset individuati
+
+- **[CARE - turbine eoliche](https://zenodo.org/records/15846963)**: dati
+  SCADA reali di 36 turbine e tre parchi, con eventi associati a guasti.
+  È il candidato più interessante tra quelli nuovi per anomalie e valutazioni
+  per asset. Verificare versione e significato delle etichette; gli autori
+  segnalano valori implausibili in alcune statistiche dei sensori. Definire
+  split per tempo e per turbina senza sovrapporre episodi tra split.
+- **[causRCA](https://zenodo.org/records/15876410)**: dataset compatto
+  di un tornio industriale, utile per anomalie e diagnosi delle cause.
+  I dati di funzionamento normale sono reali, ma i guasti etichettati sono
+  simulati su un gemello digitale; non confondere differenze tra ambienti con
+  capacità di rilevare guasti reali. I timestamp pubblicati non garantiscono
+  l'ordine esatto dei cambiamenti tra variabili.
+- **[Paderborn Bearing](https://mb.uni-paderborn.de/en/kat/research/bearing-datacenter/data-sets-and-download)**:
+  vibrazioni e correnti di cuscinetti sani e danneggiati in diverse condizioni,
+  utili per classificazione e robustezza. Sono prove di laboratorio, con danni
+  artificiali e danni da vita accelerata; separare i cuscinetti e le
+  acquisizioni tra split. La licenza è non commerciale.
+- **[NASA Milling Wear](https://data.nasa.gov/dataset/milling-wear)**:
+  esperimenti di fresatura con usura misurata dell'utensile, utili per
+  regressione e monitoraggio del degrado. È un esperimento controllato;
+  verificare struttura e disponibilità del download prima di preparare
+  una pipeline.
+- **[Backblaze Drive Stats](https://www.backblaze.com/cloud-storage/resources/hard-drive-test-data)**:
+  misure giornaliere e guasti di una grande flotta reale di dischi, utili
+  per storico, split per asset e sbilanciamento. Il dominio è informatico,
+  i dati sono voluminosi e lo schema cambia nel tempo; verificare la
+  definizione di guasto e le condizioni d'uso, che vietano la vendita dei
+  dati stessi.
+- **[MIMII DUE](https://zenodo.org/records/4740355)**: suoni normali e
+  anomali di pompe, valvole e altre macchine, utili per anomalie e variazioni
+  delle condizioni operative. Richiede elaborazione audio e usa una licenza
+  non commerciale CC BY-NC-SA 4.0.
+- **[SECOM](https://archive.ics.uci.edu/dataset/179/secom)**: dati reali di
+  produzione con molte feature, valori mancanti e classi sbilanciate, utili
+  per preprocessing e classificazione. L'etichetta riguarda la qualità del
+  prodotto, non un guasto della macchina.
+
+Per Isolation Forest completare prima il benchmark sintetico previsto; poi
+valutare MetroPT-3, Hydraulic Systems e CARE con protocolli adatti ai
+rispettivi dati. Considerare causRCA come successivo esperimento compatto e
+controllato. Rilevare uno stato anomalo non equivale a prevedere un guasto
+futuro; verificare licenze e disponibilità prima di usare o ridistribuire dati.
+
 ## Limiti da mantenere espliciti
 
 Le soglie e le metriche sono selezionate usando le etichette del `2nd_test`;

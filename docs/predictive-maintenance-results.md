@@ -4,8 +4,8 @@ These are descriptive experiments, not evidence of industrial performance or
 an operational maintenance policy. Methods and reproduction commands are in
 the [evaluation protocol](./evaluation-protocol.md#exploratory-c-mapss-rul).
 The historical per-seed JSON reports and prediction CSVs were saved locally
-under the engine repository's `build-dev/`, which is ignored by Git; this
-document preserves a concise versioned summary. The scripts have since moved
+under `data/processed/evaluation/` in this repository, which is ignored by
+Git; this document preserves a concise versioned summary. The scripts have since moved
 to this application repository, so the historical source hashes below refer
 to the original files, not necessarily their current versions.
 
@@ -83,3 +83,30 @@ script SHA-256 values were respectively
 and `6128647abe7a7882d0384ee87211643d3675af9641602e038a36ebb2fbed30a3`.
 The same Python, NumPy and binding versions as above were used. The base
 Git revision was `11bf5e4`, with the anomaly script untracked.
+
+## Synthetic anomaly: Isolation Forest comparison
+
+Run on 9 December 2026 with seeds 42–46 in
+`data/processed/evaluation/synthetic-anomaly-if-20261209`, using the same
+splits and five-step window-mean feature as the z-score baseline. The
+`IsolationForest` (100 trees, automatic subsampling, run seed, one worker) is
+fitted on the training-healthy windows only; its threshold is selected on
+validation with the same 0.01 false-episode-start budget per healthy step.
+The anomaly script SHA-256 was
+`773a779a98bda61c8b486648ac1926418611883a0a8328e07f951bc5f0351396`
+(engine `IsolationForest` at `46bac7d`).
+
+| Scenario | Method | Detected per seed (of test events) | Mean event recall | Test false starts per healthy step, mean (range) |
+| --- | --- | --- | ---: | --- |
+| Previously observed assets | z-score | 5, 3, 5, 3, 5 (of 12) | 0.35 | 0.0068 (0–0.0113) |
+| Previously observed assets | Isolation Forest | 4, 8, 5, 5, 5 (of 12) | 0.45 | 0.0131 (0.0023–0.0315) |
+| Unseen assets | z-score | 1, 1, 0, 0, 0 (of 2) | 0.20 | 0.0081 (0–0.0270) |
+| Unseen assets | Isolation Forest | 2, 0, 0, 1, 0 (of 2) | 0.30 | 0.0243 (0–0.0676) |
+
+On observed assets the forest detects more events on average but exceeds the
+0.01 budget on the test split in three of five seeds (mean 0.0131 versus
+0.0068 for z-score). The comparison is therefore not at equal false-alarm
+rate and does not show an improvement. The unseen-asset scenario has only two
+events per seed, so its numbers carry almost no evidence. Results are
+synthetic, onsets and healthy training intervals are known by construction,
+and prediction steps are not physical time units.
