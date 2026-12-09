@@ -817,3 +817,42 @@ what section 9 left implicit.
 - **Status 0/2 restriction (farm A):** maximum scores and event-row alarm fractions are
   recomputed on prediction rows with status 0 or 2; datasets with fewer than 144 such rows
   inside the event window are reported as not evaluable.
+
+## 9.2 CARE protocol 2: less conservative threshold, replicated on farm C
+
+Status: **proposal, written before any protocol 2 run.** Section 9 stays valid as the
+first protocol; nothing in it is edited.
+
+- **What protocol 1 showed (farms A and B, already seen):** farm B had 0/6 detections and
+  0/9 false alarms for both detectors, yet a dataset-level AUC of 0.78 (z-score) and 0.70
+  (forest): the scores rank datasets somewhat, but the 99th-percentile out-of-fold
+  threshold with one-day smoothing was above every prediction score. The detectors were
+  too quiet, not demonstrably wrong.
+- **Single change:** the threshold quantile of the out-of-fold smoothed training scores
+  goes from 0.99 to **0.95**. Everything else is identical to sections 9 and 9.1
+  (features, smoothing 144, 5 blocks, episode 144 rows, seeds 42–46, status baseline,
+  verdict rules). One change only, so any difference is attributable to it. The value 0.95
+  is the conventional step below 0.99 and is fixed now, not searched.
+- **Operating conditions are still not modelled.** That would be a second, separate
+  protocol so its effect can be told apart from the threshold's.
+- **Roles, fixed now:** farms B and A are **exploratory and not independent**: the
+  protocol was motivated by their protocol 1 result, so their numbers show the effect of
+  the threshold, never confirmation. **Farm C (58 datasets) is the confirmation**, scored
+  here for the first time with this single protocol; the verdict is read on farm C only.
+  Farm C is run once regardless of how B and A come out, so the choice to run it cannot
+  depend on results. Only `Wind Farm C.zip` is extracted (to the same raw directory).
+- **Farm C specifics:** same `_avg` rule and exclusions per `feature_description.csv`;
+  the status baseline is reported as for farm A and the same "not credited if the status
+  baseline reaches an equal or higher AUC" rule applies, since status leakage cannot be
+  excluded in advance. Dataset counts, asset counts and the 0/2 restriction are reported.
+- **Interpretation:** unchanged (section 9). With 0.95, about 5% of normal rows exceed the
+  threshold by construction; false alarms are the price of the change and are read
+  against the FPR limit of 0.2, not excused.
+- **Limits stated in advance:** a pass on C is evidence for this configuration only on
+  this data family; a fail means the threshold was not the only problem. Datasets of the
+  same asset are not independent. Results on B and A cannot be used to adjust C.
+
+```bash
+python scripts/benchmark_care_anomaly.py --farms B A C --threshold-quantile 0.95 \
+  --output-dir data/processed/evaluation/care-anomaly-v2 --seeds 42 43 44 45 46
+```
