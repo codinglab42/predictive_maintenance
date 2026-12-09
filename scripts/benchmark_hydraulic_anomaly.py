@@ -1,6 +1,6 @@
 """Hydraulic Systems per-component anomaly benchmark (Isolation Forest vs z-score).
 
-Protocol: docs/evaluation-protocol.md, sections 8 and 8.1.
+Protocol: docs/evaluation-protocol.md, sections 8, 8.1 and 8.2.
 """
 
 import argparse
@@ -25,6 +25,7 @@ DETECTED_MAX_FALSE_ALARM = 0.10
 NO_SEPARATION_AUC = 0.65
 SPLIT_FRACTIONS = (0.5, 0.25)
 OOF_FOLDS = 5
+GROUP_CAP = 10
 
 
 def feature_names():
@@ -90,7 +91,57 @@ def percentile_threshold(normal_validation_scores):
     return float(np.quantile(normal_validation_scores, 1.0 - FALSE_ALARM_TARGET))
 
 
-def evaluate_scores(scores, anomalous, levels, split, threshold):
+def weighted_auc(normal_scores, normal_weights, anomalous_scores, anomalous_weights):
+    order = np.argsort(normal_scores)
+    sorted_scores = np.asarray(normal_scores)[order]
+    cumulative = np.r_[0.0, np.cumsum(np.asarray(normal_weights)[order])]
+    below = cumulative[np.searchsorted(sorted_scores, anomalous_scores, side="left")]
+    through = cumulative[np.searchsorted(sorted_scores, anomalous_scores, side="right")]
+    wins = (below + 0.5 * (through - below)) * np.asarray(anomalous_weights)
+    return float(wins.sum() / (cumulative[-1] * np.sum(anomalous_weights)))
+
+
+def inverse_group_size(groups, mask):
+    """Cycle weights 1/size of the cycle's group within `mask`."""
+    sizes = np.bincount(groups[mask], minlength=groups.max() + 1)
+    return 1.0 / sizes[groups[mask]]
+
+
+def group_weighted(scores, anomalous, levels, groups, test, threshold):
+    """Each condition group counts once: rates are means over groups, AUC uses 1/group-size weights."""
+    def group_rates(mask):
+        return np.array([np.mean(scores[mask & (groups == g)] >= threshold)
+                         for g in np.unique(groups[mask])])
+    normal, degraded = test & ~anomalous, test & anomalous
+    normal_rates = group_rates(normal)
+    normal_weights = inverse_group_size(groups, normal)
+    per_level = {}
+    for level in sorted(set(levels[degraded])):
+        selected = degraded & (levels == level)
+        per_level[str(level)] = {
+            "groups": int(len(np.unique(groups[selected]))),
+            "auc": weighted_auc(scores[normal], normal_weights, scores[selected],
+                                inverse_group_size(groups, selected)),
+            "recall": float(group_rates(selected).mean())}
+    return {"auc": weighted_auc(scores[normal], normal_weights, scores[degraded],
+                                inverse_group_size(groups, degraded)),
+            "recall": float(group_rates(degraded).mean()),
+            "false_alarm_rate": float(normal_rates.mean()),
+            "normal_groups_with_false_alarm_share_above_50_percent": int((normal_rates > 0.5).sum()),
+            "per_level": per_level}
+
+
+def cap_per_group(mask, groups, seed, cap=GROUP_CAP):
+    """Keep a seeded random subset of at most `cap` cycles of each group inside `mask`."""
+    rng = np.random.default_rng(seed)
+    keep = np.zeros(len(mask), dtype=bool)
+    for g in np.unique(groups[mask]):
+        members = np.flatnonzero(mask & (groups == g))
+        keep[rng.permutation(members)[:cap]] = True
+    return keep
+
+
+def evaluate_scores(scores, anomalous, levels, split, threshold, groups):
     test = split == "test"
     normal_scores = scores[test & ~anomalous]
     anomalous_scores = scores[test & anomalous]
@@ -102,7 +153,8 @@ def evaluate_scores(scores, anomalous, levels, split, threshold):
     return {"threshold": threshold, "auc": auc(normal_scores, anomalous_scores),
             "recall": float(np.mean(anomalous_scores >= threshold)),
             "false_alarm_rate": float(np.mean(normal_scores >= threshold)),
-            "per_level": per_level}
+            "per_level": per_level,
+            "group_weighted": group_weighted(scores, anomalous, levels, groups, test, threshold)}
 
 
 def fit_and_score(train_features, features, seed):
@@ -152,6 +204,8 @@ def run_one(output_dir, seed, task, profile, features, groups, protocol=1):
         fitted = train
     else:
         fitted = np.isin(split, ("train", "validation")) & ~anomalous
+        if protocol == 3:
+            fitted = cap_per_group(fitted, groups, seed)
         oof = out_of_fold_scores(features, groups, fitted, seed)
         thresholds = {name: percentile_threshold(scores[fitted]) for name, scores in oof.items()}
         methods = fit_and_score(features[fitted], features, seed)
@@ -162,7 +216,7 @@ def run_one(output_dir, seed, task, profile, features, groups, protocol=1):
         "cycles": {part: int((split == part).sum()) for part in ("train", "validation", "test")},
         "train_cycles_fitted": int(fitted.sum())}
     for name, scores in methods.items():
-        report["methods"][name] = evaluate_scores(scores, anomalous, levels, split, thresholds[name])
+        report["methods"][name] = evaluate_scores(scores, anomalous, levels, split, thresholds[name], groups)
     seed_dir = output_dir / f"{task}-seed-{seed}"
     seed_dir.mkdir(parents=True, exist_ok=False)
     with (seed_dir / "report.json").open("x", encoding="utf-8") as stream:
@@ -180,13 +234,14 @@ def verdict(aucs, false_alarms):
     return "inconclusive"
 
 
-def summarise(reports):
+def summarise(reports, group_level=False):
     summary = {}
     for task in TASKS:
         task_reports = [r for r in reports if r["task"] == task]
         summary[task] = {}
         for name in ("z_score", "isolation_forest"):
-            results = [r["methods"][name] for r in task_reports]
+            results = [r["methods"][name]["group_weighted"] if group_level else r["methods"][name]
+                       for r in task_reports]
             levels = sorted({k for res in results for k in res["per_level"]}, key=float)
             summary[task][name] = {
                 "mean_auc": float(np.mean([res["auc"] for res in results])),
@@ -215,7 +270,7 @@ def run(data_dir, output_dir, seeds, protocol=1):
     binding = Path(ml.__file__).resolve()
     summary = {
         "protocol": protocol, "seeds": seeds, "cycles": int(len(profile)), "groups": int(groups.max() + 1),
-        "features": feature_names(), "tasks": summarise(reports),
+        "features": feature_names(), "tasks": summarise(reports, group_level=protocol == 3),
         "metadata": {"profile_sha256": file_hash(data_dir / "profile.txt"),
                      "script_sha256": file_hash(Path(__file__)),
                      "git_revision": git_output("rev-parse", "HEAD"),
@@ -240,7 +295,7 @@ def main():
     parser.add_argument("--data-dir", type=Path,
                         default=Path("/mnt/shared/predictive-maintenance/raw/hydraulic"))
     parser.add_argument("--output-dir", type=Path, required=True)
-    parser.add_argument("--protocol", type=int, choices=(1, 2), default=1)
+    parser.add_argument("--protocol", type=int, choices=(1, 2, 3), default=1)
     parser.add_argument("--seeds", type=int, nargs="+", default=[42, 43, 44, 45, 46])
     args = parser.parse_args()
     run(args.data_dir, args.output_dir, args.seeds, args.protocol)

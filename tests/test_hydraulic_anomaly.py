@@ -52,6 +52,34 @@ class TestHydraulicAnomaly(unittest.TestCase):
             self.assertFalse(np.isnan(values[pooled]).any())
             self.assertTrue(np.isnan(values[~pooled]).all())
 
+    def test_weighted_auc_matches_plain_auc_with_equal_weights_and_downweights_groups(self):
+        normal, anomalous = np.array([1.0, 2.0, 3.0, 3.0]), np.array([2.5, 3.0, 4.0])
+        self.assertAlmostEqual(hyd.weighted_auc(normal, np.ones(4), anomalous, np.ones(3)),
+                               hyd.auc(normal, anomalous))
+        # A large normal group of high scores weighs as much as one small group of low scores.
+        scores = np.r_[np.full(9, 5.0), 1.0]
+        weights = np.r_[np.full(9, 1 / 9), 1.0]
+        self.assertAlmostEqual(hyd.weighted_auc(scores, weights, np.array([3.0]), np.ones(1)), 0.5)
+
+    def test_cap_per_group_limits_large_groups_within_mask(self):
+        groups = np.r_[np.zeros(30, dtype=int), np.ones(4, dtype=int)]
+        mask = np.ones(34, dtype=bool)
+        mask[30] = False
+        keep = hyd.cap_per_group(mask, groups, seed=3, cap=10)
+        self.assertEqual(keep[groups == 0].sum(), 10)
+        self.assertEqual(keep[groups == 1].sum(), 3)
+        self.assertFalse(keep[30])
+
+    def test_group_weighted_rates_count_each_group_once(self):
+        groups = np.r_[np.zeros(20, dtype=int), np.ones(2, dtype=int), np.full(2, 2)]
+        anomalous = np.r_[np.zeros(22, dtype=bool), np.ones(2, dtype=bool)]
+        scores = np.r_[np.full(20, 9.0), np.zeros(2), np.full(2, 9.0)]
+        levels = np.where(anomalous, 1, 0)
+        result = hyd.group_weighted(scores, anomalous, levels, groups, np.ones(24, dtype=bool), 5.0)
+        self.assertAlmostEqual(result["false_alarm_rate"], 0.5)
+        self.assertEqual(result["normal_groups_with_false_alarm_share_above_50_percent"], 1)
+        self.assertEqual(result["recall"], 1.0)
+
     def test_verdict_follows_the_fixed_rule(self):
         self.assertEqual(hyd.verdict([0.9, 0.85], [0.05, 0.1]), "detected")
         self.assertEqual(hyd.verdict([0.9, 0.85], [0.05, 0.2]), "inconclusive")

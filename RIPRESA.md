@@ -131,6 +131,10 @@ sempre nuove directory di output. I risultati C-MAPSS e IMS sono esplorativi
   ma raffreddatore ancora inconcludente solo sul seed 42 (un gruppo da 230 cicli,
   condizione normale atipica, domina il test); accumulatore IF ancora rilevato.
   Output in `data/processed/evaluation/hydraulic-anomaly-v2`.
+- **Hydraulic protocollo 3** (gruppi bilanciati, sez. 8.2): raffreddatore IF rilevato
+  (AUC 1.0, FA<=8%), accumulatore IF rilevato (0.90), perdita pompa IF rilevata (0.84,
+  inatteso, ma richiamo 22% e test riusato per la terza volta), valvola nessuna
+  separazione. Output in `data/processed/evaluation/hydraulic-anomaly-v3`.
 - Poi: CARE, causRCA (vedi sezione dataset sotto).
 - Rilevare uno stato anomalo non equivale a prevedere un guasto futuro;
   verificare licenze e disponibilità prima di usare o ridistribuire dati.

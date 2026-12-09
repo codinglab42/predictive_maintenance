@@ -284,3 +284,49 @@ are dominated by a few long runs: three groups have about 200 cycles each. The c
 therefore separates well, and the remaining failure is one atypical normal operating
 condition that no training group resembles, not the threshold sampling. A group-weighted
 evaluation, or treating long runs separately, would be a new numbered protocol.
+
+### Hydraulic Systems, protocol 3 (group-balanced)
+
+Protocol: [section 8.2](./evaluation-protocol.md#82-protocol-3-group-balanced-training-and-group-weighted-evaluation),
+run once as written: at most 10 training cycles per group, out-of-fold threshold, and
+test metrics where each condition group counts once (AUC weighted by 1/group size).
+Same seeds and test groups as protocols 1 and 2, which are therefore reused. Protocol 2
+was re-run through the extended code and gives identical numbers. Means over seeds;
+false alarms per seed in brackets; "atypical" is the number of normal test groups with
+more than 50% of cycles in alarm, per seed.
+
+| Task | Method | AUC | Recall | False alarms per seed | Atypical groups | Verdict |
+| --- | --- | ---: | ---: | --- | --- | --- |
+| Cooler | z-score | 1.000 | 1.00 | 0.16, 0.00, 0.08, 0.00, 0.00 | 2, 0, 1, 0, 0 | inconclusive |
+| Cooler | Isolation Forest | 1.000 | 1.00 | 0.08, 0.00, 0.07, 0.02, 0.00 | 1, 0, 0, 0, 0 | **detected** |
+| Valve | z-score | 0.570 | 0.08 | 0.07, 0.02, 0.01, 0.08, 0.01 | 0, 0, 0, 1, 0 | no separation |
+| Valve | Isolation Forest | 0.471 | 0.04 | 0.02, 0.00, 0.01, 0.10, 0.00 | 0, 0, 0, 1, 0 | no separation |
+| Pump leakage | z-score | 0.591 | 0.17 | 0.08, 0.05, 0.02, 0.04, 0.01 | none | no separation |
+| Pump leakage | Isolation Forest | 0.839 | 0.22 | 0.09, 0.04, 0.02, 0.04, 0.01 | 1, 0, 0, 0, 0 | **detected** |
+| Accumulator | z-score | 0.756 | 0.31 | 0.11, 0.02, 0.06, 0.00, 0.01 | none | inconclusive |
+| Accumulator | Isolation Forest | 0.896 | 0.28 | 0.06, 0.01, 0.05, 0.00, 0.03 | none | **detected** |
+
+By the rule fixed beforehand:
+
+- **Cooler:** with group weighting the false-alarm rate is at most 8% in every seed for the
+  Isolation Forest, so it is detected (AUC 1.00 at both degraded levels); the z-score
+  stays inconclusive because seed 42 gives 16%. Seed 42 still has one (forest) or two
+  (z-score) atypical normal groups, so the earlier failure was a few atypical normal
+  conditions, now weighted once each instead of by their length.
+- **Accumulator:** forest detected again (AUC 0.90, also 0.88 at the slight level); recall is
+  low (28%) at a 5% false-alarm target.
+- **Pump leakage:** unexpected. The forest moves from near chance (0.52–0.55) to
+  **detected** (AUC 0.84, 0.81 for weak leakage), contrary to the stated expectation of no
+  separation. The z-score stays at 0.59. Re-weighting and the 10-cycle cap changed together,
+  so which of them is responsible cannot be told apart from this run; the recall at the
+  threshold is only 22%.
+- **Valve:** still no separation for either method.
+
+Cautions: these are the third look at the same test groups (the choices of each protocol
+were made after seeing the previous one), so the verdicts are exploratory and the number of
+comparisons should be kept in mind, especially for the pump leakage result that rests on
+the change of metric and training balance. The rig is a single campaign with induced
+faults. The recall at the validation-fixed threshold is low for every task apart from the
+cooler, so the separability shown by AUC does not mean a deployed alarm would catch most
+degraded cycles at 5% false alarms. A confirmation would need other seeds of the group
+split or a separate dataset (CARE is the next candidate); nothing was tuned on the test.
