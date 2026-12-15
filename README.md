@@ -435,19 +435,6 @@ Il replay IMS usa dati storici, non sensori live. Le etichette sono proxy,
 non l'istante osservato del guasto; soglie e punteggi sul `2nd_test` sono
 esplorativi e non calibrati per uso industriale.
 
-## Presentazione tecnica AI Division
-
-Genera la presentazione a otto slide dai risultati aggiornati del benchmark:
-
-```bash
-python scripts/generate_presentation.py
-```
-
-Lo script legge `ims_test_metrics.json` dalla cartella condivisa e salva
-`PdM_AI_Division_Demo.pptx` nella radice del progetto. Le metriche vengono
-caricate dal JSON a ogni esecuzione; la presentazione dichiara esplicitamente
-che il tuning sul `2nd_test` non costituisce una verifica cieca.
-
 ## Analisi esplorativa dei dataset pubblici
 
 Oltre a FEMTO, il progetto include analisi indipendenti di NASA C-MAPSS e
