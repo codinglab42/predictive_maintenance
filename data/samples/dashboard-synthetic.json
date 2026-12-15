@@ -1,0 +1,200 @@
+{
+  "contract_version": "0.1.0",
+  "scenario": {
+    "scenario_id": "synthetic-multi-asset",
+    "scenario_type": "simulated",
+    "scenario_name": "Synthetic multi-asset example",
+    "scenario_origin": "Bundled demonstration fixture",
+    "limitations": [
+      "All values are synthetic and are not measurements from operating equipment."
+    ],
+    "timeline": {
+      "kind": "global",
+      "timestamps": [
+        "2026-01-15T10:00:00Z",
+        "2026-01-15T10:01:00Z",
+        "2026-01-15T10:02:00Z",
+        "2026-01-15T10:03:00Z"
+      ]
+    }
+  },
+  "assets": [
+    {
+      "asset_id": "PUMP-01",
+      "asset_name": "PUMP-01",
+      "components": ["Drive unit"]
+    },
+    {
+      "asset_id": "CONV-02",
+      "asset_name": "CONV-02"
+    },
+    {
+      "asset_id": "VALVE-03",
+      "asset_name": "VALVE-03"
+    }
+  ],
+  "observations": [
+    {
+      "asset_id": "PUMP-01",
+      "signal_name": "discharge_pressure",
+      "value": 5.2,
+      "timestamp": "2026-01-15T10:00:00Z",
+      "unit": "bar",
+      "quality_status": "measured"
+    },
+    {
+      "asset_id": "PUMP-01",
+      "signal_name": "motor_temperature",
+      "value": 68.4,
+      "timestamp": "2026-01-15T10:00:00Z",
+      "unit": "degC"
+    },
+    {
+      "asset_id": "PUMP-01",
+      "signal_name": "discharge_pressure",
+      "value": 5.1,
+      "timestamp": "2026-01-15T10:01:00Z",
+      "unit": "bar"
+    },
+    {
+      "asset_id": "PUMP-01",
+      "signal_name": "motor_temperature",
+      "value": 69.1,
+      "timestamp": "2026-01-15T10:01:00Z",
+      "unit": "degC"
+    },
+    {
+      "asset_id": "PUMP-01",
+      "signal_name": "discharge_pressure",
+      "value": 5.0,
+      "timestamp": "2026-01-15T10:02:00Z",
+      "unit": "bar"
+    },
+    {
+      "asset_id": "PUMP-01",
+      "signal_name": "motor_temperature",
+      "value": 70.2,
+      "timestamp": "2026-01-15T10:02:00Z",
+      "unit": "degC"
+    },
+    {
+      "asset_id": "PUMP-01",
+      "signal_name": "discharge_pressure",
+      "value": 5.0,
+      "timestamp": "2026-01-15T10:03:00Z",
+      "unit": "bar"
+    },
+    {
+      "asset_id": "PUMP-01",
+      "signal_name": "motor_temperature",
+      "value": 71.0,
+      "timestamp": "2026-01-15T10:03:00Z",
+      "unit": "degC"
+    },
+    {
+      "asset_id": "CONV-02",
+      "signal_name": "vibration_rms",
+      "value": 0.18,
+      "timestamp": "2026-01-15T10:00:00Z",
+      "unit": null
+    },
+    {
+      "asset_id": "CONV-02",
+      "signal_name": "vibration_rms",
+      "value": 0.2,
+      "timestamp": "2026-01-15T10:02:00Z",
+      "unit": null
+    },
+    {
+      "asset_id": "CONV-02",
+      "signal_name": "belt_speed",
+      "value": 1.4,
+      "timestamp": "2026-01-15T10:00:00Z",
+      "unit": "m/s"
+    },
+    {
+      "asset_id": "CONV-02",
+      "signal_name": "belt_speed",
+      "value": 1.4,
+      "timestamp": "2026-01-15T10:01:00Z",
+      "unit": "m/s"
+    },
+    {
+      "asset_id": "CONV-02",
+      "signal_name": "belt_speed",
+      "value": 1.3,
+      "timestamp": "2026-01-15T10:02:00Z",
+      "unit": "m/s"
+    },
+    {
+      "asset_id": "CONV-02",
+      "signal_name": "belt_speed",
+      "value": 1.3,
+      "timestamp": "2026-01-15T10:03:00Z",
+      "unit": "m/s"
+    },
+    {
+      "asset_id": "PUMP-01",
+      "signal_name": "discharge_pressure",
+      "value": "invalid",
+      "timestamp": "2026-01-15T10:03:00Z"
+    }
+  ],
+  "results": [
+    {
+      "result_id": "pump-score-1",
+      "scope": "asset",
+      "asset_id": "PUMP-01",
+      "timestamp": "2026-01-15T10:03:00Z",
+      "output_type": "score",
+      "output": 0.62,
+      "origin": "Synthetic rule",
+      "calibration_status": "calibrated"
+    },
+    {
+      "result_id": "pump-label-1",
+      "scope": "asset",
+      "asset_id": "PUMP-01",
+      "timestamp": "2026-01-15T10:03:00Z",
+      "output_type": "label",
+      "output": "watch",
+      "origin": "Synthetic example"
+    },
+    {
+      "result_id": "unsupported-probability",
+      "scope": "asset",
+      "asset_id": "CONV-02",
+      "timestamp": "2026-01-15T10:02:00Z",
+      "output_type": "probability",
+      "output": 0.8,
+      "origin": "Synthetic example"
+    },
+    {
+      "result_id": "scenario-flag",
+      "scope": "scenario",
+      "timestamp": "2026-01-15T10:03:00Z",
+      "output_type": "flag",
+      "output": true,
+      "origin": "Synthetic scenario rule"
+    }
+  ],
+  "alerts": [
+    {
+      "alert_id": "pump-alert-1",
+      "scope": "asset",
+      "asset_id": "PUMP-01",
+      "timestamp": "2026-01-15T10:03:00Z",
+      "alert_type": "review",
+      "criterion": "Synthetic rule result",
+      "source_result_id": "pump-score-1"
+    },
+    {
+      "alert_id": "scenario-alert-1",
+      "scope": "scenario",
+      "timestamp": "2026-01-15T10:03:00Z",
+      "alert_type": "information",
+      "criterion": "Demonstration scenario notice",
+      "source_result_id": "excluded-result"
+    }
+  ]
+}

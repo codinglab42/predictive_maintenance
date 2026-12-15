@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Compatibility entry point for the StoneCut IMS web dashboard."""
+"""Compatibility entry point for the Maintora web dashboard."""
 
 from __future__ import annotations
 

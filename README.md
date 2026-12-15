@@ -14,11 +14,10 @@ dimostrano prestazioni industriali.
 
 I benchmark specifici della manutenzione predittiva, inclusi classificazione
 IMS e C-MAPSS, regressione RUL e anomalie sintetiche, sono in `scripts/` e
-usano il motore `ml_core` del progetto `machineLearning`. Il
-[protocollo](docs/evaluation-protocol.md) descrive dati, comandi, split e
-limitazioni; il [riepilogo](docs/predictive-maintenance-results.md) conserva
-i risultati esplorativi RUL e anomalie. I benchmark usano directory di output
-nuove e non rigenerano i modelli o le cache canoniche della pipeline.
+usano il motore `ml_core` del progetto `machineLearning`. Sono esperimenti
+esplorativi, non una dimostrazione di prestazioni industriali. Gli script
+salvano gli output in directory di valutazione dedicate e non rigenerano i
+modelli o le cache canoniche della pipeline.
 
 ## Architettura della pipeline
 
@@ -166,7 +165,7 @@ python scripts/train_predictive_maintenance.py \
   --reuse-features
 ```
 
-Avvia la demo web locale collegata alle quattro sequenze del `2nd_test`:
+Avvia la demo web locale:
 
 ```bash
 python web_server.py
@@ -174,26 +173,25 @@ python web_server.py
 
 Apri `http://127.0.0.1:8502`. Il server è accessibile solo dalla macchina
 locale, legge una fotografia dei file elaborati all'avvio e serve Plotly
-dal pacchetto installato, senza connessioni a servizi esterni. Replay e filtri
-sono calcolati nel browser; riavvia il server dopo aver rigenerato i dati.
-Il modello C++ non viene eseguito in tempo reale durante il replay. Per mostrare
-la Random Forest occorre prima rigenerare predizioni e metriche: il codice
-aggiornato non modifica automaticamente gli artefatti già presenti.
+dal pacchetto installato, senza connessioni a servizi esterni. Il selettore
+scenario offre il replay IMS e un esempio sintetico multi-asset. Gli adapter
+convertono i dati nel contratto JSON locale; la UI mostra asset, osservazioni,
+risultati e segnalazioni senza assumere nomi o tipi di macchina.
+Per ogni asset la panoramica distingue “Non valutabile”, “Nessuna
+segnalazione disponibile” e “Segnalazione da verificare” all'istante
+selezionato. La sintesi non attesta che un asset sia sano: senza una
+segnalazione serve comunque un risultato utilizzabile per mostrare il secondo
+stato; con la regola IMS serve uno score del modello selezionato.
 
-Il cruscotto mostra le probabilità dei quattro cuscinetti del `2nd_test`, con
-selettore per regressione logistica, albero decisionale, Random Forest, MLP e
-GRU, replay Play/Pausa, soglia configurabile, Health Index e stati di allarme. Le
-probabilità sono prodotte dai cinque modelli C++ tramite pybind11; l'app usa
-i file elaborati e non riesegue l'inferenza al cambio di acquisizione.
-Per il replay, il cruscotto usa una media mobile causale delle ultime cinque
-acquisizioni (o di quelle disponibili all'inizio); un allarme critico scatta
-solo dopo tre valori consecutivi della media sopra soglia e si azzera quando
-la media torna sotto o alla soglia. Card, Health Index, grafico e report usano
-la stessa serie filtrata. Il pannello ingegneristico confronta i cinque modelli
-con Precision, Recall, F1, tempi, soglie, primo allarme e falsi allarmi sui
-bearing sani. Le soglie sono ottimizzate con la stessa regola temporale, ma
-usano le etichette del test: il replay resta una simulazione storica e i
-punteggi non sono calibrati.
+Il replay IMS mantiene selezione modello, soglia, play/pausa e tempo globale.
+Gli score rimangono output di modello non calibrati, senza convertirli in
+probabilità di guasto o indici di salute. La regola IMS applica una media
+mobile causale sulle ultime cinque acquisizioni e conferma una segnalazione
+dopo tre valori consecutivi sopra soglia; è una policy esplorativa, non una
+validazione industriale. La vista tecnica mostra le metriche fornite dagli
+artefatti; il dettaglio asset offre una ricerca dei segnali e disegna solo il
+segnale selezionato. Gli export sono file locali di consultazione, senza
+raccomandazioni o registrazione di verifiche.
 
 ## Dataset secondario: FEMTO/PRONOSTIA
 
@@ -409,9 +407,9 @@ metadati precedenti senza checksum restano utilizzabili, ma viene mostrato un
 avviso perché l'abbinamento tra modello e preprocessing non è verificabile.
 Se il checksum non corrisponde, la previsione viene rifiutata.
 
-## Cruscotto industriale StoneCut PdM
+## Cruscotto industriale Maintora
 
-Avvia il replay dimostrativo NASA IMS dalla radice del progetto:
+Avvia il cruscotto locale dalla radice del progetto:
 
 ```bash
 python web_server.py
@@ -424,19 +422,18 @@ cartella condivisa `/mnt/shared/predictive-maintenance/`. Il modulo
 cartella `web/` gestisce la visualizzazione nel browser.
 `python scripts/dashboard.py` resta disponibile come entry point compatibile.
 
-La barra laterale permette di scegliere Italiano, English o 中文, scorrere i
-970 istanti allineati (file `15`–`984`), cambiare modello, regolare la soglia
-e avviare o mettere in pausa il replay. La vista principale mostra stato
-macchina, indice di salute globale, quattro componenti e probabilità fino
-all'acquisizione selezionata. Il pannello tecnico confronta i cinque modelli,
-mostra RMS e curtosi e consente di scaricare un report CSV o TXT per i
-cuscinetti critici.
+La barra laterale permette di scegliere Italiano, English o 中文 e uno
+scenario. Nel replay IMS è possibile scorrere i 970 istanti allineati (file
+`15`–`984`), selezionare un modello, regolare la soglia e usare play/pausa.
+La UI presenta i risultati e i limiti dichiarati dall'adapter; l'esempio
+sintetico include asset eterogenei, dati mancanti, unità ignote e record
+esclusi per mostrare gli stati di validazione. Non vengono inferiti stati di
+salute o interventi. Gli export CSV/TXT sono copie locali di sola
+consultazione.
 
-È un replay storico del benchmark, non un collegamento a sensori live. La
-coda positiva del 25% è un'etichetta proxy e non l'istante osservato del
-guasto; la soglia MLP selezionata sul `2nd_test` e i relativi punteggi non sono
-una misura indipendente né sono calibrati per uso industriale. Il report
-raccomanda una verifica umana e non autorizza una sostituzione automatica.
+Il replay IMS usa dati storici, non sensori live. Le etichette sono proxy,
+non l'istante osservato del guasto; soglie e punteggi sul `2nd_test` sono
+esplorativi e non calibrati per uso industriale.
 
 ## Presentazione tecnica AI Division
 

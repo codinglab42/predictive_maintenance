@@ -1,7 +1,18 @@
 __pycache__/
 *.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
 .venv/
 venv/
+/.vscode/
+.env
+.env.*
+!.env.example
+!.env.*.example
 build/
 dist/
 *.egg-info/
@@ -12,3 +23,5 @@ data/raw/
 data/processed/
 /docs/
 /RIPRESA.md
+/ims_three_model_benchmark.txt
+/presentazione_manuten_predittiva_2026-11-12.pptx

@@ -62,6 +62,37 @@ import scripts.dashboard
             thread.join()
             server.server_close()
 
+    def test_serves_registered_scenarios_and_rejects_unknown_scenario_ids(self) -> None:
+        primary_payload = json.dumps({"scenario": {"scenario_id": "ims"}}).encode()
+        synthetic_payload = json.dumps({"scenario": {"scenario_id": "synthetic"}}).encode()
+        scenario_list = json.dumps(
+            [{"scenario_id": "ims"}, {"scenario_id": "synthetic"}]
+        ).encode()
+        server = ThreadingHTTPServer(
+            ("127.0.0.1", 0),
+            partial(
+                DashboardHandler,
+                payload=primary_payload,
+                scenario_payloads={"synthetic-multi-asset": synthetic_payload},
+                scenarios=scenario_list,
+            ),
+        )
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        root = f"http://127.0.0.1:{server.server_port}"
+        try:
+            with urlopen(f"{root}/api/scenarios") as response:
+                self.assertEqual(len(json.load(response)), 2)
+            with urlopen(f"{root}/api/scenario/synthetic-multi-asset") as response:
+                self.assertEqual(json.load(response)["scenario"]["scenario_id"], "synthetic")
+            with self.assertRaises(HTTPError) as error:
+                urlopen(f"{root}/api/scenario/not-registered")
+            self.assertEqual(error.exception.code, 404)
+        finally:
+            server.shutdown()
+            thread.join()
+            server.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

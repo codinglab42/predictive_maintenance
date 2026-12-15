@@ -1,6 +1,4 @@
 """Hydraulic Systems per-component anomaly benchmark (Isolation Forest vs z-score).
-
-Protocol: docs/evaluation-protocol.md, sections 8, 8.1 and 8.2.
 """
 
 import argparse

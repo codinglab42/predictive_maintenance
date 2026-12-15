@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Literal
 
 from src.dashboard_data import IMSBearingSeries, load_ims_dashboard_data
+from src.dashboard_contract import normalize_dashboard_contract
 
 
 SHARED_ROOT = Path("/mnt/shared/predictive-maintenance/processed")
@@ -269,3 +270,111 @@ def build_maintenance_reports(
         "Benchmark scores are retrospective and are not calibrated for autonomous maintenance decisions."
     )
     return csv_buffer.getvalue(), "\n".join(report_lines)
+
+
+def build_dashboard_contract(data: DashboardData) -> dict[str, object]:
+    """Adapt the IMS replay into the dataset-neutral dashboard contract."""
+    first_series = data.series_by_bearing[BEARING_ORDER[0]]
+    timestamps = [str(timestamp) for timestamp in first_series.timestamps]
+    assets = [
+        {"asset_id": asset_id, "asset_name": asset_id}
+        for asset_id in BEARING_ORDER
+    ]
+    observations: list[dict[str, object]] = []
+    results: list[dict[str, object]] = []
+
+    for asset_id in BEARING_ORDER:
+        series = data.series_by_bearing[asset_id]
+        for position, timestamp in enumerate(timestamps):
+            observations.extend(
+                (
+                    {
+                        "asset_id": asset_id,
+                        "signal_name": "rms",
+                        "value": float(series.rms[position]),
+                        "timestamp": timestamp,
+                    },
+                    {
+                        "asset_id": asset_id,
+                        "signal_name": "kurtosis",
+                        "value": float(series.kurtosis[position]),
+                        "timestamp": timestamp,
+                    },
+                )
+            )
+            results.append(
+                {
+                    "result_id": f"ims-label:{asset_id}:{position}",
+                    "scope": "asset",
+                    "asset_id": asset_id,
+                    "timestamp": timestamp,
+                    "output_type": "label",
+                    "output": str(int(series.labels[position])),
+                    "origin": "IMS proxy label",
+                }
+            )
+            for model_id, scores in series.probabilities_by_model.items():
+                results.append(
+                    {
+                        "result_id": f"ims-score:{asset_id}:{model_id}:{position}",
+                        "scope": "asset",
+                        "asset_id": asset_id,
+                        "timestamp": timestamp,
+                        "output_type": "score",
+                        "output": float(scores[position]),
+                        "origin": "Precomputed IMS model output",
+                        "model_id": model_id,
+                        "calibration_status": "not_calibrated",
+                    }
+                )
+
+    document: dict[str, object] = {
+        "contract_version": "0.1.0",
+        "scenario": {
+            "scenario_id": "nasa-ims-2nd-test",
+            "scenario_type": "historical",
+            "scenario_name": "NASA IMS 2nd_test",
+            "scenario_origin": "NASA IMS bearing dataset",
+            "limitations": [
+                "Scores are not calibrated.",
+                "Labels are proxy labels, not observed failure times.",
+                "Results are exploratory and do not establish industrial validation.",
+            ],
+            "timeline": {"kind": "global", "timestamps": timestamps},
+        },
+        "assets": assets,
+        "observations": observations,
+        "results": results,
+        "alerts": [],
+        "controls": {
+            "active_model": data.active_model,
+            "model_options": [
+                {
+                    "model_id": model_id,
+                    "display_name": metrics.get("display_name", model_id),
+                }
+                for model_id, metrics in data.model_metrics.items()
+            ],
+            "thresholds_by_model": data.model_thresholds,
+            "threshold_range": {
+                "minimum": 0.5,
+                "maximum": 0.999,
+                "step": 0.001,
+            },
+            "score_alarm_rule": {
+                "rolling_window": 5,
+                "confirmation_count": 3,
+                "intermediate_threshold": 0.45,
+            },
+        },
+        "diagnostics": {
+            "context": (
+                "IMS 2nd_test: precision, recall and F1 use proxy labels and "
+                "the selected threshold; inference time is measured on the test inputs. "
+                "Training time is measured on the training data. "
+                "Threshold selection is exploratory, not an independent test."
+            ),
+            "models": data.model_metrics,
+        },
+    }
+    return normalize_dashboard_contract(document)

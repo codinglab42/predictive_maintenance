@@ -1,6 +1,4 @@
 """CARE to Compare wind-turbine anomaly benchmark (Isolation Forest vs z-score).
-
-Protocol: docs/evaluation-protocol.md, sections 9 and 9.1.
 """
 
 import argparse

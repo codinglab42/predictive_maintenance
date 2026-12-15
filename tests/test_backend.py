@@ -6,18 +6,52 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 
 from backend import (
     BearingReading,
     _load_dashboard_data,
+    build_dashboard_contract,
     build_maintenance_reports,
     classify_probability,
 )
 
 
 class DashboardBackendTests(unittest.TestCase):
+    def test_ims_adapter_emits_generic_records_without_health_or_probability_claims(self) -> None:
+        timestamps = np.asarray(["2004-01-01T00:00:00Z"])
+        series_by_bearing = {
+            f"2nd_test_bearing_{index}": SimpleNamespace(
+                timestamps=timestamps,
+                rms=np.asarray([0.2]),
+                kurtosis=np.asarray([1.1]),
+                labels=np.asarray([0]),
+                probabilities_by_model={"model_x": np.asarray([0.73])},
+            )
+            for index in range(1, 5)
+        }
+        data = SimpleNamespace(
+            series_by_bearing=series_by_bearing,
+            active_model="model_x",
+            model_metrics={"model_x": {"display_name": "Example model"}},
+            model_thresholds={"model_x": 0.7},
+        )
+
+        contract = build_dashboard_contract(data)
+
+        self.assertEqual(contract["scenario"]["scenario_id"], "nasa-ims-2nd-test")
+        self.assertEqual(len(contract["assets"]), 4)
+        self.assertEqual(len(contract["observations"]), 8)
+        self.assertTrue(all(result["output_type"] != "probability" for result in contract["results"]))
+        scores = [result for result in contract["results"] if result["output_type"] == "score"]
+        self.assertEqual(len(scores), 4)
+        self.assertTrue(all(result["calibration_status"] == "not_calibrated" for result in scores))
+        self.assertFalse(any("health" in key.lower() for key in contract))
+        self.assertIn("2nd_test", contract["diagnostics"]["context"])
+        self.assertIn("not an independent test", contract["diagnostics"]["context"])
+
     def test_dashboard_uses_threshold_shared_by_metrics_and_predictions(self) -> None:
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
