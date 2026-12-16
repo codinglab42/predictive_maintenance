@@ -3,6 +3,27 @@
 const translations = {
   it: {
     language: "Lingua", scenario: "Scenario", historical: "Storico", simulated: "Simulato",
+    maintenanceView: "Manutenzione", dataModelsView: "Dati e modelli",
+    temporalCsvImport: "Importa CSV di osservazioni",
+    temporalCsvDescription: "Questo flusso importa osservazioni temporali per la consultazione. Non esegue training; i CSV tabellari di training richiedono un profilo distinto.",
+    csvFile: "File CSV", scenarioId: "ID scenario", scenarioName: "Nome scenario",
+    scenarioType: "Tipo scenario", scenarioOrigin: "Origine scenario",
+    csvColumnMapping: "Mapping esplicito delle colonne CSV",
+    assetIdColumn: "Colonna asset_id", timestampColumn: "Colonna timestamp",
+    signalNameColumn: "Colonna signal_name", valueColumn: "Colonna value",
+    sensorIdColumn: "Colonna sensor_id (facoltativa)",
+    observationIdColumn: "Colonna observation_id (facoltativa)",
+    unitColumn: "Colonna unit (facoltativa)",
+    qualityColumn: "Colonna quality_status (facoltativa)",
+    timezoneConvention: "Convenzione timezone (necessaria se i timestamp non hanno fuso)",
+    workspacePath: (path) => `Workspace locale: ${path}`,
+    importCsv: "Importa e salva nel workspace",
+    importingCsv: "Importazione CSV in corso…",
+    csvImportSuccess: (assets, observations, rejected) => {
+      const observationLabel = observations === 1 ? "osservazione valida" : "osservazioni valide";
+      return `Import completato: ${assets} asset, ${observations} ${observationLabel}, ${rejected} righe duplicate o non valide escluse.`;
+    },
+    csvImportFailure: (message) => `Importazione non riuscita: ${message}`,
     eyebrow: "CONSULTAZIONE OFFLINE", overview: "Panoramica", searchAssets: "Cerca asset",
     scenarioResults: "Risultati scenario", scenarioAlerts: "Segnalazioni scenario",
     assetDetail: "Dettaglio asset", assetResults: "Risultati asset",
@@ -90,6 +111,27 @@ const translations = {
   },
   en: {
     language: "Language", scenario: "Scenario", historical: "Historical", simulated: "Simulated",
+    maintenanceView: "Maintenance", dataModelsView: "Data and models",
+    temporalCsvImport: "Import observation CSV",
+    temporalCsvDescription: "This flow imports time-series observations for review. It does not train models; tabular training CSVs require a separate profile.",
+    csvFile: "CSV file", scenarioId: "Scenario ID", scenarioName: "Scenario name",
+    scenarioType: "Scenario type", scenarioOrigin: "Scenario origin",
+    csvColumnMapping: "Explicit CSV column mapping",
+    assetIdColumn: "asset_id column", timestampColumn: "timestamp column",
+    signalNameColumn: "signal_name column", valueColumn: "value column",
+    sensorIdColumn: "sensor_id column (optional)",
+    observationIdColumn: "observation_id column (optional)",
+    unitColumn: "unit column (optional)", qualityColumn: "quality_status column (optional)",
+    timezoneConvention: "Timezone convention (required for timezone-naive timestamps)",
+    workspacePath: (path) => `Local workspace: ${path}`,
+    importCsv: "Import and save to workspace",
+    importingCsv: "Importing CSV…",
+    csvImportSuccess: (assets, observations, rejected) => {
+      const observationLabel = observations === 1 ? "valid observation" : "valid observations";
+      const assetLabel = assets === 1 ? "asset" : "assets";
+      return `Import complete: ${assets} ${assetLabel}, ${observations} ${observationLabel}, ${rejected} duplicate or invalid rows excluded.`;
+    },
+    csvImportFailure: (message) => `Import failed: ${message}`,
     eyebrow: "OFFLINE REVIEW", overview: "Overview", searchAssets: "Search assets",
     scenarioResults: "Scenario results", scenarioAlerts: "Scenario alerts",
     assetDetail: "Asset detail", assetResults: "Asset results", assetAlerts: "Asset alerts",
@@ -174,6 +216,24 @@ const translations = {
   },
   zh: {
     language: "语言", scenario: "场景", historical: "历史", simulated: "模拟",
+    maintenanceView: "维护", dataModelsView: "数据与模型",
+    temporalCsvImport: "导入观测 CSV",
+    temporalCsvDescription: "此流程导入用于查看的时序观测数据，不执行模型训练；表格训练 CSV 需要单独的数据配置。",
+    csvFile: "CSV 文件", scenarioId: "场景 ID", scenarioName: "场景名称",
+    scenarioType: "场景类型", scenarioOrigin: "场景来源",
+    csvColumnMapping: "显式 CSV 列映射",
+    assetIdColumn: "asset_id 列", timestampColumn: "timestamp 列",
+    signalNameColumn: "signal_name 列", valueColumn: "value 列",
+    sensorIdColumn: "sensor_id 列（可选）",
+    observationIdColumn: "observation_id 列（可选）",
+    unitColumn: "unit 列（可选）", qualityColumn: "quality_status 列（可选）",
+    timezoneConvention: "时区约定（无时区时间戳必填）",
+    workspacePath: (path) => `本地工作区：${path}`,
+    importCsv: "导入并保存到工作区",
+    importingCsv: "正在导入 CSV…",
+    csvImportSuccess: (assets, observations, rejected) =>
+      `导入完成：${assets} 个资产，${observations} 条有效观测，排除 ${rejected} 条重复或无效记录。`,
+    csvImportFailure: (message) => `导入失败：${message}`,
     eyebrow: "离线查看", overview: "概览", searchAssets: "搜索资产",
     scenarioResults: "场景结果", scenarioAlerts: "场景提示",
     assetDetail: "资产详情", assetResults: "资产结果", assetAlerts: "资产提示",
@@ -268,6 +328,8 @@ let threshold = null;
 let position = 0;
 let timer = null;
 let scenarioRequest = 0;
+let workspaceRootText = null;
+let csvImportStatus = null;
 let scoresByModelAndAsset = new Map();
 let resultsById = new Map();
 let scoreResultsByAssetModelTime = new Map();
@@ -379,6 +441,10 @@ function setLanguage() {
     const translated = t()[node.dataset.text];
     if (translated) node.textContent = translated;
   }
+  if (workspaceRootText !== null) {
+    $("workspace-path").textContent = t().workspacePath(workspaceRootText);
+  }
+  renderCsvImportStatus();
   if (data) render();
 }
 
@@ -1016,10 +1082,12 @@ async function loadScenario(scenarioId) {
       .filter((row) => row.output_type === "score" && row.model_id)
       .map((row) => row.model_id));
     const options = modelOptions.filter((option) => availableModelIds.has(option.model_id));
-    activeModel = options.find((option) => option.model_id === data.controls.active_model)?.model_id
+    activeModel = options.find((option) => option.model_id === data.controls?.active_model)?.model_id
       ?? options[0]?.model_id
       ?? null;
-    threshold = activeModel ? data.controls.thresholds_by_model?.[activeModel] ?? null : null;
+    threshold = activeModel
+      ? data.controls?.thresholds_by_model?.[activeModel] ?? null
+      : null;
     populateScenarioControls(options);
     $("error").hidden = true;
     render();
@@ -1055,7 +1123,7 @@ function populateScenarioControls(modelOptions) {
   $("scenario-select").disabled = false;
 }
 
-function populateScenarioList(scenarios) {
+function populateScenarioList(scenarios, preferredScenarioId = null) {
   const selector = $("scenario-select");
   selector.replaceChildren(...scenarios.map((scenario) => {
     const option = document.createElement("option");
@@ -1063,7 +1131,8 @@ function populateScenarioList(scenarios) {
     option.textContent = text(scenario.scenario_name, scenario.scenario_id);
     return option;
   }));
-  const preferred = scenarios.find((scenario) => scenario.scenario_id === "nasa-ims-2nd-test")
+  const preferred = scenarios.find((scenario) => scenario.scenario_id === preferredScenarioId)
+    ?? scenarios.find((scenario) => scenario.scenario_id === "nasa-ims-2nd-test")
     ?? scenarios[0];
   if (preferred) {
     selector.value = preferred.scenario_id;
@@ -1071,6 +1140,116 @@ function populateScenarioList(scenarios) {
   }
 }
 
+function setView(view) {
+  const maintenance = view === "maintenance";
+  $("maintenance-view").hidden = !maintenance;
+  $("data-models-view").hidden = maintenance;
+  $("maintenance-navigation").hidden = !maintenance;
+  document.body.dataset.view = view;
+  $("maintenance-view-button").setAttribute("aria-pressed", String(maintenance));
+  $("data-models-view-button").setAttribute("aria-pressed", String(!maintenance));
+}
+
+function renderCsvImportStatus() {
+  if (!csvImportStatus) return;
+  const status = $("csv-import-status");
+  if (csvImportStatus.type === "pending") {
+    status.textContent = t().importingCsv;
+  } else if (csvImportStatus.type === "success") {
+    status.textContent = t().csvImportSuccess(
+      csvImportStatus.assets,
+      csvImportStatus.observations,
+      csvImportStatus.rejected,
+    );
+  } else {
+    status.textContent = t().csvImportFailure(csvImportStatus.message);
+  }
+}
+
+async function refreshScenarioList(preferredScenarioId = null) {
+  const response = await fetch("/api/scenarios");
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const scenarios = await response.json();
+  if (!Array.isArray(scenarios) || scenarios.length === 0) {
+    throw new Error("No scenarios are available.");
+  }
+  populateScenarioList(scenarios, preferredScenarioId);
+}
+
+async function submitCsvImport(event) {
+  event.preventDefault();
+  const file = $("csv-file").files[0];
+  if (!file) return;
+
+  const mapping = {
+    asset_id: $("map-asset-id").value.trim(),
+    timestamp: $("map-timestamp").value.trim(),
+    signal_name: $("map-signal-name").value.trim(),
+    value: $("map-value").value.trim(),
+  };
+  for (const [field, id] of [
+    ["sensor_id", "map-sensor-id"],
+    ["observation_id", "map-observation-id"],
+    ["unit", "map-unit"],
+    ["quality_status", "map-quality"],
+  ]) {
+    const column = $(id).value.trim();
+    if (column) mapping[field] = column;
+  }
+  const scenario = {
+    scenario_id: $("import-scenario-id").value.trim(),
+    scenario_type: $("import-scenario-type").value,
+  };
+  for (const [field, id] of [
+    ["scenario_name", "import-scenario-name"],
+    ["scenario_origin", "import-scenario-origin"],
+  ]) {
+    const value = $(id).value.trim();
+    if (value) scenario[field] = value;
+  }
+  const timezoneConvention = $("timezone-convention").value.trim();
+  const headers = {
+    "Content-Type": "text/csv; charset=utf-8",
+    "X-Source-Filename": encodeURIComponent(file.name),
+    "X-Column-Mapping": encodeURIComponent(JSON.stringify(mapping)),
+    "X-Scenario-Metadata": encodeURIComponent(JSON.stringify(scenario)),
+  };
+  if (timezoneConvention) {
+    headers["X-Timezone-Convention"] = encodeURIComponent(timezoneConvention);
+  }
+
+  const button = $("csv-import-submit");
+  button.disabled = true;
+  csvImportStatus = { type: "pending" };
+  renderCsvImportStatus();
+  try {
+    const response = await fetch("/api/import/temporal-csv", {
+      method: "POST",
+      headers,
+      body: file,
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`);
+    csvImportStatus = {
+      type: "success",
+      assets: result.asset_count,
+      observations: result.observation_count,
+      rejected: result.rejected_count,
+    };
+    renderCsvImportStatus();
+    await refreshScenarioList(result.scenario_id);
+    setView("maintenance");
+  } catch (error) {
+    csvImportStatus = { type: "error", message: error.message };
+    renderCsvImportStatus();
+  } finally {
+    button.disabled = false;
+  }
+}
+
+$("maintenance-view-button").addEventListener("click", () => setView("maintenance"));
+$("data-models-view-button").addEventListener("click", () => setView("data-models"));
+$("csv-import-form").addEventListener("submit", submitCsvImport);
 $("language").addEventListener("change", setLanguage);
 $("scenario-select").addEventListener("change", (event) => loadScenario(event.target.value));
 $("asset-search").addEventListener("input", renderAssetList);
@@ -1117,17 +1296,20 @@ $("technical-view").addEventListener("toggle", () => {
 $("csv").addEventListener("click", () => download("csv"));
 $("txt").addEventListener("click", () => download("txt"));
 
-fetch("/api/scenarios")
+fetch("/api/config")
   .then((response) => {
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     return response.json();
   })
-  .then((scenarios) => {
-    if (!Array.isArray(scenarios) || scenarios.length === 0) {
-      throw new Error("No scenarios are available.");
-    }
-    populateScenarioList(scenarios);
+  .then((config) => {
+    workspaceRootText = config.workspace_root;
+    $("workspace-path").textContent = t().workspacePath(workspaceRootText);
   })
+  .catch((error) => {
+    $("workspace-path").textContent = t().csvImportFailure(error.message);
+  });
+
+refreshScenarioList()
   .catch((error) => {
     $("error").hidden = false;
     $("error").textContent = `${t().loadError}: ${error.message}`;

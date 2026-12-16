@@ -8,8 +8,10 @@ import unittest
 from functools import partial
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from urllib.error import HTTPError
-from urllib.request import urlopen
+from urllib.parse import quote
+from urllib.request import Request, urlopen
 
 from web_server import DashboardHandler
 
@@ -92,6 +94,85 @@ import scripts.dashboard
             server.shutdown()
             thread.join()
             server.server_close()
+
+    def test_imports_temporal_csv_and_exposes_it_as_a_scenario(self) -> None:
+        with TemporaryDirectory() as directory:
+            workspace_root = Path(directory) / "workspace"
+            scenario_payloads: dict[str, bytes] = {}
+            scenario_descriptors: list[dict[str, str]] = []
+            server = ThreadingHTTPServer(
+                ("127.0.0.1", 0),
+                partial(
+                    DashboardHandler,
+                    payload=b"{}",
+                    scenario_payloads=scenario_payloads,
+                    scenario_descriptors=scenario_descriptors,
+                    workspace_root=workspace_root,
+                    scenario_lock=threading.Lock(),
+                ),
+            )
+            thread = threading.Thread(target=server.serve_forever)
+            thread.start()
+            root = f"http://127.0.0.1:{server.server_port}"
+            csv_content = (
+                "asset,time,signal,value\n"
+                "UNIT-01,2026-01-15T10:00:00Z,temperature,20.5\n"
+            ).encode("utf-8")
+            headers = {
+                "Content-Type": "text/csv; charset=utf-8",
+                "X-Source-Filename": quote("observations.csv", safe=""),
+                "X-Column-Mapping": quote(
+                    json.dumps(
+                        {
+                            "asset_id": "asset",
+                            "timestamp": "time",
+                            "signal_name": "signal",
+                            "value": "value",
+                        }
+                    ),
+                    safe="",
+                ),
+                "X-Scenario-Metadata": quote(
+                    json.dumps(
+                        {
+                            "scenario_id": "uploaded-observations",
+                            "scenario_name": "Uploaded observations",
+                            "scenario_type": "historical",
+                        }
+                    ),
+                    safe="",
+                ),
+            }
+            request = Request(
+                f"{root}/api/import/temporal-csv",
+                data=csv_content,
+                headers=headers,
+                method="POST",
+            )
+            try:
+                with urlopen(request) as response:
+                    self.assertEqual(response.status, 201)
+                    imported = json.load(response)
+                self.assertEqual(imported["asset_count"], 1)
+                self.assertEqual(imported["observation_count"], 1)
+
+                with urlopen(f"{root}/api/scenarios") as response:
+                    scenarios = json.load(response)
+                self.assertIn(imported["scenario_id"], [
+                    scenario["scenario_id"] for scenario in scenarios
+                ])
+                with urlopen(
+                    f"{root}/api/scenario/{imported['scenario_id']}"
+                ) as response:
+                    contract = json.load(response)
+                self.assertEqual(
+                    contract["scenario"]["scenario_id"], "uploaded-observations"
+                )
+                self.assertEqual(len(contract["observations"]), 1)
+            finally:
+                server.shutdown()
+                thread.join()
+                server.server_close()
 
 
 if __name__ == "__main__":

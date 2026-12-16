@@ -18,29 +18,31 @@
       <option value="zh">中文</option>
     </select>
 
-    <label for="scenario-select" data-text="scenario">Scenario</label>
-    <select id="scenario-select" disabled></select>
-    <p id="scenario-type" class="muted"></p>
+    <div id="maintenance-navigation">
+      <label for="scenario-select" data-text="scenario">Scenario</label>
+      <select id="scenario-select" disabled></select>
+      <p id="scenario-type" class="muted"></p>
 
-    <div id="replay-controls" hidden>
-      <label for="model-select" data-text="modelSelect">Modello</label>
-      <select id="model-select" disabled></select>
-      <label for="threshold">
-        <span data-text="threshold">Soglia esplorativa</span>
-        <output id="threshold-value"></output>
-      </label>
-      <input id="threshold" type="range" min="0" max="1" step="0.001" disabled>
-      <p id="threshold-note" class="muted" data-text="thresholdNote">
-        Soglia esplorativa; non è una soglia industriale validata.
-      </p>
-      <button id="play" type="button" disabled data-text="play">▶ Play</button>
-      <label for="position">
-        <span data-text="scenarioTime">Istante scenario</span>
-        <output id="position-value"></output>
-      </label>
-      <input id="position" type="range" min="1" value="1" step="1" disabled>
+      <div id="replay-controls" hidden>
+        <label for="model-select" data-text="modelSelect">Modello</label>
+        <select id="model-select" disabled></select>
+        <label for="threshold">
+          <span data-text="threshold">Soglia esplorativa</span>
+          <output id="threshold-value"></output>
+        </label>
+        <input id="threshold" type="range" min="0" max="1" step="0.001" disabled>
+        <p id="threshold-note" class="muted" data-text="thresholdNote">
+          Soglia esplorativa; non è una soglia industriale validata.
+        </p>
+        <button id="play" type="button" disabled data-text="play">▶ Play</button>
+        <label for="position">
+          <span data-text="scenarioTime">Istante scenario</span>
+          <output id="position-value"></output>
+        </label>
+        <input id="position" type="range" min="1" value="1" step="1" disabled>
+      </div>
+      <p id="timestamp" class="muted"></p>
     </div>
-    <p id="timestamp" class="muted"></p>
   </aside>
 
   <main>
@@ -49,79 +51,162 @@
       <h1 id="scenario-title">Maintora</h1>
       <p id="scenario-origin" class="subtitle"></p>
     </header>
+    <nav class="view-switch" aria-label="Application areas">
+      <button id="maintenance-view-button" type="button" aria-pressed="true" data-text="maintenanceView">Manutenzione</button>
+      <button id="data-models-view-button" type="button" aria-pressed="false" data-text="dataModelsView">Dati e modelli</button>
+    </nav>
     <div id="error" class="error" role="alert" hidden></div>
-    <div id="scenario-limitations" class="banner" hidden></div>
-    <section id="validation-summary" class="validation" aria-live="polite" hidden></section>
 
-    <section aria-labelledby="overview-title">
-      <h2 id="overview-title" data-text="overview">Panoramica</h2>
-      <div class="asset-toolbar">
-        <label for="asset-search" data-text="searchAssets">Cerca asset</label>
-        <input id="asset-search" type="search" autocomplete="off">
-      </div>
-      <p class="muted" data-text="assetStatusNote">L'assenza di segnalazioni disponibili non dimostra che l'asset sia sano.</p>
-      <div id="asset-list" class="asset-list"></div>
-    </section>
+    <section id="maintenance-view" class="workspace-view">
+      <div id="scenario-limitations" class="banner" hidden></div>
+      <section id="validation-summary" class="validation" aria-live="polite" hidden></section>
 
-    <div class="overview-grid">
-      <section aria-labelledby="scenario-results-title">
-        <h2 id="scenario-results-title" data-text="scenarioResults">Risultati scenario</h2>
-        <div id="scenario-results" class="record-list"></div>
+      <section aria-labelledby="overview-title">
+        <h2 id="overview-title" data-text="overview">Panoramica</h2>
+        <div class="asset-toolbar">
+          <label for="asset-search" data-text="searchAssets">Cerca asset</label>
+          <input id="asset-search" type="search" autocomplete="off">
+        </div>
+        <p class="muted" data-text="assetStatusNote">L'assenza di segnalazioni disponibili non dimostra che l'asset sia sano.</p>
+        <div id="asset-list" class="asset-list"></div>
       </section>
-      <section aria-labelledby="scenario-alerts-title">
-        <h2 id="scenario-alerts-title" data-text="scenarioAlerts">Segnalazioni scenario</h2>
-        <div id="scenario-alerts" class="record-list"></div>
-      </section>
-    </div>
 
-    <section aria-labelledby="asset-title">
-      <h2 id="asset-title" data-text="assetDetail">Dettaglio asset</h2>
-      <div id="asset-summary" class="asset-summary"></div>
       <div class="overview-grid">
-        <div>
-          <h3 data-text="assetResults">Risultati asset</h3>
-          <div id="asset-results" class="record-list"></div>
-        </div>
-        <div>
-          <h3 data-text="assetAlerts">Segnalazioni asset</h3>
-          <div id="asset-alerts" class="record-list"></div>
-        </div>
+        <section aria-labelledby="scenario-results-title">
+          <h2 id="scenario-results-title" data-text="scenarioResults">Risultati scenario</h2>
+          <div id="scenario-results" class="record-list"></div>
+        </section>
+        <section aria-labelledby="scenario-alerts-title">
+          <h2 id="scenario-alerts-title" data-text="scenarioAlerts">Segnalazioni scenario</h2>
+          <div id="scenario-alerts" class="record-list"></div>
+        </section>
       </div>
+
+      <section aria-labelledby="asset-title">
+        <h2 id="asset-title" data-text="assetDetail">Dettaglio asset</h2>
+        <div id="asset-summary" class="asset-summary"></div>
+        <div class="overview-grid">
+          <div>
+            <h3 data-text="assetResults">Risultati asset</h3>
+            <div id="asset-results" class="record-list"></div>
+          </div>
+          <div>
+            <h3 data-text="assetAlerts">Segnalazioni asset</h3>
+            <div id="asset-alerts" class="record-list"></div>
+          </div>
+        </div>
+      </section>
+
+      <section aria-labelledby="signal-title">
+        <h2 id="signal-title" data-text="signals">Segnali</h2>
+        <div class="signal-explorer">
+          <div>
+            <label for="signal-search" data-text="searchSignals">Cerca segnali</label>
+            <input id="signal-search" type="search" autocomplete="off">
+            <div id="signal-list" class="signal-list"></div>
+          </div>
+          <div>
+            <p id="signal-caption" class="muted"></p>
+            <div id="signal-chart" class="chart"></div>
+          </div>
+        </div>
+      </section>
+
+      <section aria-labelledby="score-chart-title">
+        <h2 id="score-chart-title" data-text="scoreHistory">Andamento degli score</h2>
+        <p class="muted" data-text="scoreNote">Gli score sono output del modello, non probabilità di guasto o indici di salute.</p>
+        <p id="score-empty" class="muted" hidden></p>
+        <div id="score-chart" class="chart"></div>
+      </section>
+
+      <details id="technical-view">
+        <summary data-text="technicalView">Vista tecnica</summary>
+        <p id="technical-limitations" class="warning"></p>
+        <div id="diagnostic-metrics" class="comparison-table"></div>
+        <h3 data-text="report">Esportazione locale</h3>
+        <p id="report-status" class="muted"></p>
+        <div class="report-buttons">
+          <button id="csv" type="button" disabled data-text="downloadCsv">Scarica CSV</button>
+          <button id="txt" type="button" disabled data-text="downloadTxt">Scarica TXT</button>
+        </div>
+      </details>
     </section>
 
-    <section aria-labelledby="signal-title">
-      <h2 id="signal-title" data-text="signals">Segnali</h2>
-      <div class="signal-explorer">
-        <div>
-          <label for="signal-search" data-text="searchSignals">Cerca segnali</label>
-          <input id="signal-search" type="search" autocomplete="off">
-          <div id="signal-list" class="signal-list"></div>
-        </div>
-        <div>
-          <p id="signal-caption" class="muted"></p>
-          <div id="signal-chart" class="chart"></div>
-        </div>
-      </div>
-    </section>
+    <section id="data-models-view" class="workspace-view" hidden>
+      <h2 data-text="temporalCsvImport">Importa CSV di osservazioni</h2>
+      <p id="workspace-path" class="muted"></p>
+      <p class="banner" data-text="temporalCsvDescription">
+        Questo flusso importa osservazioni temporali per la consultazione. Non esegue training; i CSV tabellari di training richiedono un profilo distinto.
+      </p>
+      <form id="csv-import-form">
+        <label for="csv-file" data-text="csvFile">File CSV</label>
+        <input id="csv-file" name="csv-file" type="file" accept=".csv,text/csv" required>
 
-    <section aria-labelledby="score-chart-title">
-      <h2 id="score-chart-title" data-text="scoreHistory">Andamento degli score</h2>
-      <p class="muted" data-text="scoreNote">Gli score sono output del modello, non probabilità di guasto o indici di salute.</p>
-      <p id="score-empty" class="muted" hidden></p>
-      <div id="score-chart" class="chart"></div>
-    </section>
+        <div class="form-grid">
+          <label>
+            <span data-text="scenarioId">ID scenario</span>
+            <input id="import-scenario-id" name="scenario-id" required>
+          </label>
+          <label>
+            <span data-text="scenarioName">Nome scenario</span>
+            <input id="import-scenario-name" name="scenario-name">
+          </label>
+          <label>
+            <span data-text="scenarioType">Tipo scenario</span>
+            <select id="import-scenario-type" name="scenario-type">
+              <option value="historical" data-text="historical">Storico</option>
+              <option value="simulated" data-text="simulated">Simulato</option>
+            </select>
+          </label>
+          <label>
+            <span data-text="scenarioOrigin">Origine scenario</span>
+            <input id="import-scenario-origin" name="scenario-origin">
+          </label>
+        </div>
 
-    <details id="technical-view">
-      <summary data-text="technicalView">Vista tecnica</summary>
-      <p id="technical-limitations" class="warning"></p>
-      <div id="diagnostic-metrics" class="comparison-table"></div>
-      <h3 data-text="report">Esportazione locale</h3>
-      <p id="report-status" class="muted"></p>
-      <div class="report-buttons">
-        <button id="csv" type="button" disabled data-text="downloadCsv">Scarica CSV</button>
-        <button id="txt" type="button" disabled data-text="downloadTxt">Scarica TXT</button>
-      </div>
-    </details>
+        <h3 data-text="csvColumnMapping">Mapping esplicito delle colonne CSV</h3>
+        <div class="form-grid">
+          <label>
+            <span data-text="assetIdColumn">Colonna asset_id</span>
+            <input id="map-asset-id" name="asset_id" required>
+          </label>
+          <label>
+            <span data-text="timestampColumn">Colonna timestamp</span>
+            <input id="map-timestamp" name="timestamp" required>
+          </label>
+          <label>
+            <span data-text="signalNameColumn">Colonna signal_name</span>
+            <input id="map-signal-name" name="signal_name" required>
+          </label>
+          <label>
+            <span data-text="valueColumn">Colonna value</span>
+            <input id="map-value" name="value" required>
+          </label>
+          <label>
+            <span data-text="sensorIdColumn">Colonna sensor_id (facoltativa)</span>
+            <input id="map-sensor-id" name="sensor_id">
+          </label>
+          <label>
+            <span data-text="observationIdColumn">Colonna observation_id (facoltativa)</span>
+            <input id="map-observation-id" name="observation_id">
+          </label>
+          <label>
+            <span data-text="unitColumn">Colonna unit (facoltativa)</span>
+            <input id="map-unit" name="unit">
+          </label>
+          <label>
+            <span data-text="qualityColumn">Colonna quality_status (facoltativa)</span>
+            <input id="map-quality" name="quality_status">
+          </label>
+          <label>
+            <span data-text="timezoneConvention">Convenzione timezone (necessaria se i timestamp non hanno fuso)</span>
+            <input id="timezone-convention" name="timezone-convention" placeholder="Europe/Rome">
+          </label>
+        </div>
+        <button id="csv-import-submit" type="submit" data-text="importCsv">Importa e salva nel workspace</button>
+        <p id="csv-import-status" class="muted" role="status" aria-live="polite"></p>
+      </form>
+    </section>
   </main>
 </body>
 </html>

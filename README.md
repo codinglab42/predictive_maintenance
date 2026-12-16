@@ -168,7 +168,7 @@ python scripts/train_predictive_maintenance.py \
 Avvia la demo web locale:
 
 ```bash
-python web_server.py
+python3.11 web_server.py
 ```
 
 Apri `http://127.0.0.1:8502`. Il server è accessibile solo dalla macchina
@@ -412,7 +412,7 @@ Se il checksum non corrisponde, la previsione viene rifiutata.
 Avvia il cruscotto locale dalla radice del progetto:
 
 ```bash
-python web_server.py
+python3.11 web_server.py
 ```
 
 Il cruscotto usa `processed/ims_test_features.npz`,
@@ -430,6 +430,21 @@ sintetico include asset eterogenei, dati mancanti, unità ignote e record
 esclusi per mostrare gli stati di validazione. Non vengono inferiti stati di
 salute o interventi. Gli export CSV/TXT sono copie locali di sola
 consultazione.
+
+Per importare un CSV di osservazioni temporali, apri **Dati e modelli** e
+seleziona **Importa CSV di osservazioni**. Il mapping di `asset_id`,
+`timestamp`, `signal_name` e `value` è obbligatorio; `sensor_id`,
+`observation_id`, `unit` e `quality_status` sono facoltativi. Il file deve
+essere UTF-8, separato da virgole e contenere timestamp ISO 8601. Se i
+timestamp non includono il fuso, dichiara la convenzione nel campo dedicato.
+Il limite è 10 MiB e 100.000 righe dati. I file validati vengono copiati nel
+workspace insieme al contratto JSON e al manifest con checksum SHA-256; dopo
+l'importazione lo scenario è disponibile nella selezione Manutenzione.
+
+Il workspace predefinito è `~/.maintora/workspace`; puoi configurarne un altro
+impostando `MAINTORA_WORKSPACE` prima di avviare il server. Questo import
+copre solo osservazioni temporali per la consultazione: non esegue training e
+non importa ancora CSV tabellari per addestramento.
 
 Il replay IMS usa dati storici, non sensori live. Le etichette sono proxy,
 non l'istante osservato del guasto; soglie e punteggi sul `2nd_test` sono

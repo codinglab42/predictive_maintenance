@@ -84,6 +84,7 @@ class DashboardContractTests(unittest.TestCase):
 
     def test_scenario_without_time_axis_can_keep_untimed_records(self) -> None:
         document = {
+            "contract_version": "0.1.0",
             "scenario": {
                 "scenario_id": "static-example",
                 "scenario_type": "simulated",
@@ -118,6 +119,103 @@ class DashboardContractTests(unittest.TestCase):
         self.assertEqual(len(normalized["results"]), 1)
         self.assertEqual(len(normalized["alerts"]), 1)
         self.assertEqual(normalized["validation"]["rejected_count"], 0)
+
+    def test_contract_version_is_required_and_unknown_versions_are_rejected(self) -> None:
+        document = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
+        document.pop("contract_version")
+        with self.assertRaisesRegex(ValueError, "contract_version"):
+            normalize_dashboard_contract(document)
+
+        document["contract_version"] = "0.3.0"
+        with self.assertRaisesRegex(ValueError, "unsupported dashboard contract version"):
+            normalize_dashboard_contract(document)
+
+    def test_v2_requires_all_collections(self) -> None:
+        document = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
+        document["contract_version"] = "0.2.0"
+        document.pop("alerts")
+
+        with self.assertRaisesRegex(ValueError, "missing required collections: alerts"):
+            normalize_dashboard_contract(document)
+
+    def test_v2_sensor_and_observation_ids_extend_duplicate_key(self) -> None:
+        timestamp = "2026-01-15T10:00:00Z"
+        document = {
+            "contract_version": "0.2.0",
+            "scenario": {
+                "scenario_id": "sensor-example",
+                "scenario_type": "simulated",
+                "timeline": {"kind": "global", "timestamps": [timestamp]},
+            },
+            "assets": [{"asset_id": "UNIT-01"}],
+            "observations": [
+                {
+                    "asset_id": "UNIT-01",
+                    "signal_name": "temperature",
+                    "timestamp": timestamp,
+                    "value": 20,
+                    "sensor_id": "SENSOR-A",
+                },
+                {
+                    "asset_id": "UNIT-01",
+                    "signal_name": "temperature",
+                    "timestamp": timestamp,
+                    "value": 21,
+                    "sensor_id": "SENSOR-B",
+                },
+                {
+                    "asset_id": "UNIT-01",
+                    "signal_name": "temperature",
+                    "timestamp": timestamp,
+                    "value": 22,
+                    "sensor_id": "SENSOR-A",
+                    "observation_id": "READING-2",
+                },
+                {
+                    "asset_id": "UNIT-01",
+                    "signal_name": "temperature",
+                    "timestamp": timestamp,
+                    "value": 23,
+                    "sensor_id": "SENSOR-A",
+                    "observation_id": "READING-2",
+                },
+            ],
+            "results": [],
+            "alerts": [],
+        }
+
+        normalized = normalize_dashboard_contract(document)
+
+        self.assertEqual(len(normalized["observations"]), 3)
+        self.assertEqual(
+            normalized["validation"]["rejected_by_reason"],
+            [
+                {
+                    "record_type": "observation",
+                    "reason": "duplicate_observation",
+                    "count": 1,
+                }
+            ],
+        )
+
+    def test_v1_duplicate_key_does_not_change_with_new_identifier_fields(self) -> None:
+        document = json.loads(FIXTURE_PATH.read_text(encoding="utf-8"))
+        duplicate = dict(document["observations"][0])
+        duplicate["sensor_id"] = "SECOND-SENSOR"
+        duplicate["observation_id"] = "SECOND-READING"
+        document["observations"].append(duplicate)
+
+        normalized = normalize_dashboard_contract(document)
+
+        self.assertEqual(len(normalized["observations"]), 14)
+        self.assertEqual(
+            next(
+                item["count"]
+                for item in normalized["validation"]["rejected_by_reason"]
+                if item["reason"] == "duplicate_observation"
+            ),
+            1,
+        )
 
 
 if __name__ == "__main__":

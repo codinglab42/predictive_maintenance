@@ -11,10 +11,27 @@ from typing import Mapping
 _OUTPUT_TYPES = {"score", "label", "flag"}
 _CALIBRATION_STATES = {"calibrated", "not_calibrated", "unknown", "not_applicable"}
 _SCOPES = {"asset", "scenario"}
+_CONTRACT_VERSIONS = {"0.1.0", "0.2.0"}
+_CONTRACT_V2_COLLECTIONS = ("assets", "observations", "results", "alerts")
 
 
 def normalize_dashboard_contract(document: Mapping[str, object]) -> dict[str, object]:
     """Validate a scenario contract and report rejected records without hiding valid siblings."""
+    contract_version = document.get("contract_version")
+    if not isinstance(contract_version, str) or not contract_version.strip():
+        raise ValueError("dashboard contract is missing a valid contract_version")
+    if contract_version not in _CONTRACT_VERSIONS:
+        raise ValueError(f"unsupported dashboard contract version: {contract_version}")
+    if contract_version == "0.2.0":
+        missing_collections = [
+            key for key in _CONTRACT_V2_COLLECTIONS if key not in document
+        ]
+        if missing_collections:
+            raise ValueError(
+                "dashboard contract 0.2.0 is missing required collections: "
+                + ", ".join(missing_collections)
+            )
+
     scenario_value = document.get("scenario")
     if not isinstance(scenario_value, dict):
         raise ValueError("dashboard contract is missing a scenario object")
@@ -32,6 +49,8 @@ def normalize_dashboard_contract(document: Mapping[str, object]) -> dict[str, ob
     timeline_kind = timeline.get("kind")
     if not isinstance(timeline_kind, str) or timeline_kind not in {"global", "none"}:
         raise ValueError("scenario timeline kind must be 'global' or 'none'")
+    if contract_version == "0.2.0" and "timestamps" not in timeline:
+        raise ValueError("scenario timeline is missing timestamps")
     timestamps_value = timeline.get("timestamps", [])
     if not isinstance(timestamps_value, list) or not all(
         _valid_timestamp(value) for value in timestamps_value
@@ -77,7 +96,7 @@ def normalize_dashboard_contract(document: Mapping[str, object]) -> dict[str, ob
         assets.append(asset)
 
     observations: list[dict[str, object]] = []
-    observation_keys: set[tuple[str, str, str]] = set()
+    observation_keys: set[tuple[object, ...]] = set()
     for raw_observation in _record_list(document, "observations"):
         observation = _record(raw_observation, "observation", rejected)
         if observation is None:
@@ -97,10 +116,17 @@ def normalize_dashboard_contract(document: Mapping[str, object]) -> dict[str, ob
             reason = "timestamp_outside_scenario_timeline"
         if reason is None and not _finite_number(value):
             reason = "missing_or_invalid_value"
+        if reason is None and contract_version == "0.2.0":
+            for identifier in ("sensor_id", "observation_id"):
+                if identifier in observation and not _non_empty_string(observation[identifier]):
+                    reason = f"invalid_{identifier}"
+                    break
         if reason is not None:
             rejected[("observation", reason)] += 1
             continue
-        key = (asset_id, signal_name, timestamp)
+        key: tuple[object, ...] = (asset_id, signal_name, timestamp)
+        if contract_version == "0.2.0":
+            key += (observation.get("sensor_id"), observation.get("observation_id"))
         if key in observation_keys:
             rejected[("observation", "duplicate_observation")] += 1
             continue
