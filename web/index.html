@@ -206,6 +206,123 @@
         <button id="csv-import-submit" type="submit" data-text="importCsv">Importa e salva nel workspace</button>
         <p id="csv-import-status" class="muted" role="status" aria-live="polite"></p>
       </form>
+
+      <hr>
+      <h2 data-text="tabularCsvImport">Importa CSV tabellare per training</h2>
+      <p class="banner" data-text="tabularCsvDescription">
+        Profilo esplicito per classificazione supervisionata: nessuna imputazione,
+        nessun encoding implicito e split dichiarato con seed.
+      </p>
+      <form id="tabular-csv-import-form">
+        <label for="tabular-csv-file" data-text="tabularCsvFile">File CSV tabellare</label>
+        <input id="tabular-csv-file" name="tabular-csv-file" type="file" accept=".csv,text/csv" required>
+
+        <div class="form-grid">
+          <label>
+            <span data-text="featureColumns">Colonne feature (separate da virgola)</span>
+            <input id="tabular-feature-columns" required>
+          </label>
+          <label>
+            <span data-text="targetColumn">Colonna target</span>
+            <input id="tabular-target-column" required>
+          </label>
+          <label>
+            <span data-text="classMapping">Mapping classi JSON, es. {"healthy":0,"failed":1}</span>
+            <input id="tabular-class-mapping" required>
+          </label>
+          <label>
+            <span data-text="groupColumn">Colonna gruppo/asset (facoltativa)</span>
+            <input id="tabular-group-column">
+          </label>
+          <label>
+            <span data-text="timeColumn">Colonna tempo (facoltativa)</span>
+            <input id="tabular-time-column">
+          </label>
+          <label>
+            <span data-text="excludedColumns">Colonne escluse (separate da virgola)</span>
+            <input id="tabular-excluded-columns">
+          </label>
+          <label>
+            <span data-text="labelNature">Natura delle etichette</span>
+            <select id="tabular-label-nature">
+              <option value="observed">observed</option>
+              <option value="proxy">proxy</option>
+              <option value="synthetic" selected>synthetic</option>
+            </select>
+          </label>
+          <label>
+            <span data-text="splitStrategy">Strategia di split</span>
+            <select id="tabular-split-strategy">
+              <option value="stratified_random">stratified_random</option>
+              <option value="grouped_by_asset">grouped_by_asset</option>
+              <option value="chronological">chronological</option>
+            </select>
+          </label>
+          <label>
+            <span data-text="splitSeed">Seed</span>
+            <input id="tabular-split-seed" type="number" min="0" step="1" value="42" required>
+          </label>
+          <label>
+            <span data-text="trainFraction">Frazione train</span>
+            <input id="tabular-train-fraction" type="number" min="0.001" max="0.998" step="0.001" value="0.6" required>
+          </label>
+          <label>
+            <span data-text="validationFraction">Frazione validation</span>
+            <input id="tabular-validation-fraction" type="number" min="0.001" max="0.998" step="0.001" value="0.2" required>
+          </label>
+          <label>
+            <span data-text="testFraction">Frazione test</span>
+            <input id="tabular-test-fraction" type="number" min="0.001" max="0.998" step="0.001" value="0.2" required>
+          </label>
+        </div>
+        <button id="tabular-csv-import-submit" type="submit" data-text="importTabularCsv">Importa profilo tabellare</button>
+        <p id="tabular-csv-import-status" class="muted" role="status" aria-live="polite"></p>
+      </form>
+
+      <hr>
+      <h2 data-text="trainingHeading">Training e valutazione</h2>
+      <div class="form-grid">
+        <label>
+          <span data-text="trainingDataset">Dataset tabellare</span>
+          <select id="training-dataset-select"></select>
+        </label>
+        <label>
+          <span data-text="trainingScenario">ID scenario</span>
+          <input id="training-scenario-id" value="tabular-classification">
+        </label>
+      </div>
+      <button id="train-tabular-button" type="button" data-text="trainTabular">Addestra Gradient Boosting</button>
+      <p id="training-status" class="muted" role="status" aria-live="polite"></p>
+
+      <h2 data-text="artifactHeading">Artefatti e attivazione</h2>
+      <div id="artifact-list" class="record-list"></div>
+      <div class="form-grid">
+        <label>
+          <span data-text="activationArtifact">Artefatto da attivare</span>
+          <select id="activation-artifact-select"></select>
+        </label>
+        <label>
+          <span data-text="activationScenario">Scenario</span>
+          <input id="activation-scenario-id" value="tabular-classification">
+        </label>
+        <label>
+          <span data-text="activationReason">Motivo dichiarato</span>
+          <input id="activation-reason">
+        </label>
+      </div>
+      <button id="activate-artifact-button" type="button" data-text="activateArtifact">Attiva esplicitamente</button>
+      <p id="activation-status" class="muted" role="status" aria-live="polite"></p>
+
+      <h2 data-text="batchHeading">Inferenza batch</h2>
+      <label for="batch-csv-file" data-text="batchCsvFile">CSV con le sole colonne feature</label>
+      <input id="batch-csv-file" type="file" accept=".csv,text/csv">
+      <label>
+        <span data-text="batchScenario">Scenario</span>
+        <input id="batch-scenario-id" value="tabular-classification">
+      </label>
+      <button id="batch-inference-button" type="button" data-text="runBatch">Esegui inferenza batch</button>
+      <p id="batch-status" class="muted" role="status" aria-live="polite"></p>
+      <a id="batch-download" hidden>Scarica risultati CSV</a>
     </section>
   </main>
 </body>

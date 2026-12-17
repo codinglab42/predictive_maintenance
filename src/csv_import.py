@@ -13,6 +13,7 @@ from src.dashboard_contract import normalize_dashboard_contract
 
 MAX_CSV_BYTES = 10 * 1024 * 1024
 MAX_CSV_DATA_ROWS = 100_000
+MAX_TABULAR_FEATURES = 128
 _TEMPORAL_FIELDS = {
     "asset_id",
     "timestamp",
@@ -25,6 +26,256 @@ _TEMPORAL_FIELDS = {
 }
 _REQUIRED_TEMPORAL_FIELDS = {"asset_id", "timestamp", "signal_name", "value"}
 _OPTIONAL_TEMPORAL_FIELDS = ("sensor_id", "observation_id", "unit", "quality_status")
+_TABULAR_SPLIT_STRATEGIES = {
+    "grouped_by_asset",
+    "chronological",
+    "stratified_random",
+}
+_TABULAR_LABEL_NATURES = {"observed", "proxy", "synthetic"}
+
+
+def validate_tabular_training_profile(profile: Mapping[str, object]) -> dict[str, object]:
+    """Validate and canonicalize a versioned tabular training profile."""
+    if not isinstance(profile, Mapping):
+        raise ValueError("tabular training profile must be a mapping")
+    if profile.get("profile_version") != "0.2.0":
+        raise ValueError("unsupported tabular profile version")
+    if profile.get("task") != "classification":
+        raise ValueError("the 0.2.0 tabular profile supports classification only")
+
+    feature_columns = profile.get("feature_columns")
+    if not isinstance(feature_columns, list) or not feature_columns:
+        raise ValueError("tabular profile requires at least one feature column")
+    if len(feature_columns) > MAX_TABULAR_FEATURES:
+        raise ValueError(
+            f"tabular profile exceeds the {MAX_TABULAR_FEATURES}-feature limit"
+        )
+    if any(not isinstance(column, str) or not column.strip() for column in feature_columns):
+        raise ValueError("feature column names must be non-empty strings")
+    if len(set(feature_columns)) != len(feature_columns):
+        raise ValueError("feature columns must be distinct")
+
+    target_column = profile.get("target_column")
+    if not isinstance(target_column, str) or not target_column.strip():
+        raise ValueError("tabular profile requires a target_column")
+    if target_column in feature_columns:
+        raise ValueError("target column must not also be a feature column")
+
+    class_mapping = profile.get("class_mapping")
+    if not isinstance(class_mapping, Mapping) or len(class_mapping) != 2:
+        raise ValueError("tabular classification profile requires class_mapping with two classes")
+    canonical_class_mapping: dict[str, float] = {}
+    for label, numeric_label in class_mapping.items():
+        if not isinstance(label, str) or not label.strip():
+            raise ValueError("class mapping labels must be non-empty strings")
+        if isinstance(numeric_label, bool) or not isinstance(numeric_label, (int, float)):
+            raise ValueError("class mapping values must be finite numeric labels")
+        numeric_value = float(numeric_label)
+        if not math.isfinite(numeric_value):
+            raise ValueError("class mapping values must be finite numeric labels")
+        canonical_class_mapping[label] = numeric_value
+    if len(set(canonical_class_mapping.values())) != 2:
+        raise ValueError("class mapping values must identify two distinct classes")
+
+    group_column = profile.get("group_column")
+    if group_column is not None:
+        if not isinstance(group_column, str) or not group_column.strip():
+            raise ValueError("group_column must be a non-empty string or null")
+        if group_column in feature_columns or group_column == target_column:
+            raise ValueError("group column must be distinct from feature and target columns")
+
+    time_column = profile.get("time_column")
+    if time_column is not None:
+        if not isinstance(time_column, str) or not time_column.strip():
+            raise ValueError("time_column must be a non-empty string or null")
+        if time_column in feature_columns or time_column == target_column:
+            raise ValueError("time column must be distinct from feature and target columns")
+
+    excluded_columns = profile.get("excluded_columns", [])
+    if not isinstance(excluded_columns, list):
+        raise ValueError("excluded_columns must be a list")
+    if any(not isinstance(column, str) or not column.strip() for column in excluded_columns):
+        raise ValueError("excluded column names must be non-empty strings")
+    if len(set(excluded_columns)) != len(excluded_columns):
+        raise ValueError("excluded columns must be distinct")
+
+    if profile.get("missing_values") != "reject":
+        raise ValueError("tabular profile requires missing_values='reject'")
+
+    label_nature = profile.get("label_nature")
+    if label_nature not in _TABULAR_LABEL_NATURES:
+        raise ValueError(
+            "label_nature must be one of: " + ", ".join(sorted(_TABULAR_LABEL_NATURES))
+        )
+
+    split = profile.get("split")
+    if not isinstance(split, Mapping):
+        raise ValueError("tabular profile requires an explicit split configuration")
+    strategy = split.get("strategy")
+    if strategy not in _TABULAR_SPLIT_STRATEGIES:
+        raise ValueError(
+            "unsupported split strategy; use grouped_by_asset, chronological, or stratified_random"
+        )
+    if strategy == "grouped_by_asset" and group_column is None:
+        raise ValueError("grouped_by_asset split requires group_column")
+    if strategy == "chronological" and time_column is None:
+        raise ValueError("chronological split requires time_column")
+
+    seed = split.get("seed")
+    if not isinstance(seed, int) or isinstance(seed, bool) or seed < 0:
+        raise ValueError("split seed must be a non-negative integer")
+
+    fractions: dict[str, float] = {}
+    for name in ("train_fraction", "validation_fraction", "test_fraction"):
+        value = split.get(name)
+        if not isinstance(value, (int, float)) or isinstance(value, bool):
+            raise ValueError(f"split {name} must be numeric")
+        fraction = float(value)
+        if not math.isfinite(fraction) or not 0.0 < fraction < 1.0:
+            raise ValueError(f"split {name} must be finite and between 0 and 1")
+        fractions[name] = fraction
+    if not math.isclose(
+        sum(fractions.values()), 1.0, rel_tol=0.0, abs_tol=1e-9
+    ):
+        raise ValueError("split fractions must sum to 1")
+
+    canonical = dict(profile)
+    canonical["profile_version"] = "0.2.0"
+    canonical["feature_columns"] = list(feature_columns)
+    canonical["target_column"] = target_column
+    canonical["class_mapping"] = canonical_class_mapping
+    canonical["group_column"] = group_column
+    canonical["time_column"] = time_column
+    canonical["excluded_columns"] = list(excluded_columns)
+    canonical["missing_values"] = "reject"
+    canonical["split"] = {
+        "strategy": strategy,
+        "seed": seed,
+        **fractions,
+    }
+    return canonical
+
+
+def import_tabular_training_csv(
+    path: Path,
+    profile: Mapping[str, object],
+) -> dict[str, object]:
+    """Validate and load a bounded tabular CSV for supervised classification."""
+    canonical = validate_tabular_training_profile(profile)
+    try:
+        file_size = path.stat().st_size
+    except OSError as error:
+        raise OSError(f"could not inspect CSV file {path}: {error}") from error
+    if file_size > MAX_CSV_BYTES:
+        raise ValueError(f"CSV file exceeds the {MAX_CSV_BYTES}-byte limit")
+    if not path.is_file():
+        raise ValueError(f"source CSV is not a regular file: {path}")
+
+    feature_columns = canonical["feature_columns"]
+    target_column = canonical["target_column"]
+    group_column = canonical["group_column"]
+    time_column = canonical["time_column"]
+    required_columns = set(feature_columns) | {target_column}
+    if group_column is not None:
+        required_columns.add(group_column)
+    if time_column is not None:
+        required_columns.add(time_column)
+
+    rows: list[dict[str, object]] = []
+    try:
+        with path.open(newline="", encoding="utf-8-sig") as source:
+            reader = csv.reader(source)
+            try:
+                header = next(reader)
+            except StopIteration as error:
+                raise ValueError("CSV file is empty; a header row is required") from error
+            if not header or any(not name for name in header):
+                raise ValueError("CSV header contains an empty column name")
+            if len(set(header)) != len(header):
+                raise ValueError("CSV header contains duplicate column names")
+            missing_columns = sorted(required_columns - set(header))
+            if missing_columns:
+                raise ValueError(
+                    "CSV is missing profile columns: " + ", ".join(missing_columns)
+                )
+            indices = {column: header.index(column) for column in required_columns}
+
+            row_count = 0
+            for line_number, row in enumerate(reader, start=2):
+                if not row:
+                    continue
+                row_count += 1
+                if row_count > MAX_CSV_DATA_ROWS:
+                    raise ValueError(
+                        f"CSV exceeds the {MAX_CSV_DATA_ROWS}-row data limit"
+                    )
+                if len(row) != len(header):
+                    raise ValueError(
+                        f"CSV line {line_number} has {len(row)} fields; expected {len(header)}"
+                    )
+
+                record: dict[str, object] = {}
+                for column in feature_columns:
+                    text = row[indices[column]].strip()
+                    if not text:
+                        raise ValueError(
+                            f"CSV line {line_number} has a missing feature value for {column}"
+                        )
+                    try:
+                        value = float(text)
+                    except ValueError as error:
+                        raise ValueError(
+                            f"CSV line {line_number} has a non-numeric feature {column}"
+                        ) from error
+                    if not math.isfinite(value):
+                        raise ValueError(
+                            f"CSV line {line_number} has a non-finite feature {column}"
+                        )
+                    record[column] = value
+
+                target = row[indices[target_column]].strip()
+                if not target:
+                    raise ValueError(
+                        f"CSV line {line_number} has a missing target value"
+                    )
+                class_mapping = canonical["class_mapping"]
+                if target not in class_mapping:
+                    raise ValueError(
+                        f"CSV line {line_number} has target {target!r} absent from class_mapping"
+                    )
+                record[target_column] = float(class_mapping[target])
+                if group_column is not None:
+                    group = row[indices[group_column]].strip()
+                    if not group:
+                        raise ValueError(
+                            f"CSV line {line_number} has a missing group value"
+                        )
+                    record[group_column] = group
+                if time_column is not None:
+                    time_value = row[indices[time_column]].strip()
+                    if not time_value:
+                        raise ValueError(
+                            f"CSV line {line_number} has a missing time value"
+                        )
+                    record[time_column] = time_value
+                rows.append(record)
+    except UnicodeDecodeError as error:
+        raise ValueError(f"CSV file is not valid UTF-8: {path}") from error
+    except csv.Error as error:
+        raise ValueError(f"invalid CSV syntax in {path}: {error}") from error
+    except OSError as error:
+        raise OSError(f"could not read CSV file {path}: {error}") from error
+
+    if not rows:
+        raise ValueError("CSV contains no data rows")
+    return {
+        "contract_version": "0.2.0",
+        "dataset_type": "tabular_training",
+        "profile": canonical,
+        "rows": rows,
+        "row_count": len(rows),
+        "validation": {"rejected_count": 0},
+    }
 
 
 def import_temporal_observations_csv(

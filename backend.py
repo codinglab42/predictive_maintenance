@@ -14,7 +14,10 @@ from src.dashboard_data import IMSBearingSeries, load_ims_dashboard_data
 from src.dashboard_contract import normalize_dashboard_contract
 
 
-SHARED_ROOT = Path("/mnt/shared/predictive-maintenance/processed")
+SHARED_ROOT = Path("/mnt/shared/ai-devel/predictive-maintenance/processed")
+LEGACY_SHARED_ROOT = Path("/mnt/shared/predictive-maintenance/processed")
+if not SHARED_ROOT.is_dir() and LEGACY_SHARED_ROOT.is_dir():
+    SHARED_ROOT = LEGACY_SHARED_ROOT
 DEFAULT_FEATURES_PATH = SHARED_ROOT / "ims_test_features.npz"
 DEFAULT_PREDICTIONS_PATH = SHARED_ROOT / "ims_test_predictions.csv"
 DEFAULT_METRICS_PATH = SHARED_ROOT / "ims_test_metrics.json"

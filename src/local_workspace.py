@@ -11,7 +11,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import uuid
 
-from src.csv_import import MAX_CSV_BYTES, import_temporal_observations_csv
+from src.csv_import import (
+    MAX_CSV_BYTES,
+    import_tabular_training_csv,
+    import_temporal_observations_csv,
+    validate_tabular_training_profile,
+)
 from src.dashboard_contract import normalize_dashboard_contract
 
 
@@ -94,6 +99,69 @@ def import_temporal_csv_to_workspace(
     return DatasetImportResult(dataset_id, dataset_path, contract, manifest)
 
 
+def import_tabular_csv_to_workspace(
+    source_path: Path,
+    profile: dict[str, object],
+    workspace_root: Path,
+) -> DatasetImportResult:
+    """Validate a tabular training CSV and persist it with its versioned profile."""
+    try:
+        source_size = source_path.stat().st_size
+    except OSError as error:
+        raise OSError(f"could not inspect source CSV {source_path}: {error}") from error
+    if source_size > MAX_CSV_BYTES:
+        raise ValueError(f"CSV file exceeds the {MAX_CSV_BYTES}-byte limit")
+    if not source_path.is_file():
+        raise ValueError(f"source CSV is not a regular file: {source_path}")
+
+    source_digest_before = _sha256_file(source_path)
+    contract = import_tabular_training_csv(source_path, profile)
+
+    dataset_id = uuid.uuid4().hex
+    datasets_root = workspace_root / "datasets"
+    datasets_root.mkdir(parents=True, exist_ok=True)
+    dataset_path = datasets_root / dataset_id
+
+    with TemporaryDirectory(prefix=f".{dataset_id}-", dir=datasets_root) as staging_name:
+        staging_path = Path(staging_name)
+        source_directory = staging_path / "source"
+        source_directory.mkdir()
+        stored_source = source_directory / source_path.name
+        _copy_and_verify_source(source_path, stored_source, source_digest_before)
+
+        contract_path = staging_path / "contract.json"
+        contract_path.write_text(
+            json.dumps(contract, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
+            encoding="utf-8",
+        )
+        manifest: dict[str, object] = {
+            "manifest_version": "0.2.0",
+            "dataset_id": dataset_id,
+            "dataset_type": "tabular_training",
+            "contract_version": contract["contract_version"],
+            "created_at_utc": datetime.now(timezone.utc).isoformat(),
+            "source_files": [
+                {
+                    "path": f"source/{stored_source.name}",
+                    "size_bytes": stored_source.stat().st_size,
+                    "sha256": source_digest_before,
+                }
+            ],
+            "contract_file": "contract.json",
+            "contract_sha256": _sha256_file(contract_path),
+            "profile": contract["profile"],
+        }
+        (staging_path / "manifest.json").write_text(
+            json.dumps(manifest, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
+            encoding="utf-8",
+        )
+        if dataset_path.exists():
+            raise FileExistsError(f"dataset ID already exists: {dataset_id}")
+        os.replace(staging_path, dataset_path)
+
+    return DatasetImportResult(dataset_id, dataset_path, contract, manifest)
+
+
 def load_workspace_datasets(workspace_root: Path) -> list[DatasetImportResult]:
     """Load persisted temporal datasets after verifying their manifest checksums."""
     datasets_root = workspace_root / "datasets"
@@ -117,9 +185,10 @@ def load_workspace_datasets(workspace_root: Path) -> list[DatasetImportResult]:
             raise ValueError(f"could not read persisted dataset {dataset_path}: {error}") from error
         if not isinstance(manifest, dict) or not isinstance(contract, dict):
             raise ValueError(f"persisted dataset metadata must be JSON objects: {dataset_path}")
+        dataset_type = manifest.get("dataset_type")
         if (
             manifest.get("manifest_version") != "0.2.0"
-            or manifest.get("dataset_type") != "temporal_observations"
+            or dataset_type not in {"temporal_observations", "tabular_training"}
             or manifest.get("dataset_id") != dataset_path.name
             or manifest.get("contract_file") != "contract.json"
         ):
@@ -131,10 +200,27 @@ def load_workspace_datasets(workspace_root: Path) -> list[DatasetImportResult]:
             raise ValueError(f"dataset contract checksum mismatch: {contract_path}")
         if manifest.get("contract_version") != contract.get("contract_version"):
             raise ValueError(f"dataset contract version mismatch: {contract_path}")
-        try:
-            normalize_dashboard_contract(contract)
-        except ValueError as error:
-            raise ValueError(f"persisted dataset contract is invalid: {contract_path}: {error}") from error
+        if dataset_type == "temporal_observations":
+            try:
+                normalize_dashboard_contract(contract)
+            except ValueError as error:
+                raise ValueError(f"persisted dataset contract is invalid: {contract_path}: {error}") from error
+        elif (
+            contract.get("contract_version") != "0.2.0"
+            or contract.get("dataset_type") != "tabular_training"
+            or not isinstance(contract.get("profile"), dict)
+            or not isinstance(contract.get("rows"), list)
+        ):
+            raise ValueError(f"persisted tabular dataset contract is invalid: {contract_path}")
+        else:
+            try:
+                validate_tabular_training_profile(contract["profile"])
+            except ValueError as error:
+                raise ValueError(
+                    f"persisted tabular profile is invalid: {contract_path}: {error}"
+                ) from error
+            if manifest.get("profile") != contract["profile"]:
+                raise ValueError(f"dataset profile mismatch: {manifest_path}")
 
         source_files = manifest.get("source_files")
         if not isinstance(source_files, list) or not source_files:

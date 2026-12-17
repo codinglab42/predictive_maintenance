@@ -24,6 +24,24 @@ const translations = {
       return `Import completato: ${assets} asset, ${observations} ${observationLabel}, ${rejected} righe duplicate o non valide escluse.`;
     },
     csvImportFailure: (message) => `Importazione non riuscita: ${message}`,
+    tabularCsvImport: "Importa CSV tabellare per training",
+    tabularCsvDescription: "Profilo esplicito per classificazione supervisionata: nessuna imputazione, nessun encoding implicito e split dichiarato con seed.",
+    tabularCsvFile: "File CSV tabellare",
+    featureColumns: "Colonne feature (separate da virgola)",
+    targetColumn: "Colonna target",
+    groupColumn: "Colonna gruppo/asset (facoltativa)",
+    timeColumn: "Colonna tempo (facoltativa)",
+    excludedColumns: "Colonne escluse (separate da virgola)",
+    labelNature: "Natura delle etichette",
+    splitStrategy: "Strategia di split",
+    splitSeed: "Seed",
+    trainFraction: "Frazione train",
+    validationFraction: "Frazione validation",
+    testFraction: "Frazione test",
+    importTabularCsv: "Importa profilo tabellare",
+    importingTabularCsv: "Importazione CSV tabellare in corso…",
+    tabularCsvImportSuccess: (rows) => `Import completato: ${rows} righe tabellari validate e salvate nel workspace.`,
+    tabularCsvImportFailure: (message) => `Importazione tabellare non riuscita: ${message}`,
     eyebrow: "CONSULTAZIONE OFFLINE", overview: "Panoramica", searchAssets: "Cerca asset",
     scenarioResults: "Risultati scenario", scenarioAlerts: "Segnalazioni scenario",
     assetDetail: "Dettaglio asset", assetResults: "Risultati asset",
@@ -132,6 +150,24 @@ const translations = {
       return `Import complete: ${assets} ${assetLabel}, ${observations} ${observationLabel}, ${rejected} duplicate or invalid rows excluded.`;
     },
     csvImportFailure: (message) => `Import failed: ${message}`,
+    tabularCsvImport: "Import tabular CSV for training",
+    tabularCsvDescription: "Explicit supervised-classification profile: no imputation, no implicit encoding, and a declared split with seed.",
+    tabularCsvFile: "Tabular CSV file",
+    featureColumns: "Feature columns (comma-separated)",
+    targetColumn: "Target column",
+    groupColumn: "Group/asset column (optional)",
+    timeColumn: "Time column (optional)",
+    excludedColumns: "Excluded columns (comma-separated)",
+    labelNature: "Label nature",
+    splitStrategy: "Split strategy",
+    splitSeed: "Seed",
+    trainFraction: "Train fraction",
+    validationFraction: "Validation fraction",
+    testFraction: "Test fraction",
+    importTabularCsv: "Import tabular profile",
+    importingTabularCsv: "Importing tabular CSV…",
+    tabularCsvImportSuccess: (rows) => `Import complete: ${rows} tabular rows validated and saved to the workspace.`,
+    tabularCsvImportFailure: (message) => `Tabular import failed: ${message}`,
     eyebrow: "OFFLINE REVIEW", overview: "Overview", searchAssets: "Search assets",
     scenarioResults: "Scenario results", scenarioAlerts: "Scenario alerts",
     assetDetail: "Asset detail", assetResults: "Asset results", assetAlerts: "Asset alerts",
@@ -234,6 +270,24 @@ const translations = {
     csvImportSuccess: (assets, observations, rejected) =>
       `导入完成：${assets} 个资产，${observations} 条有效观测，排除 ${rejected} 条重复或无效记录。`,
     csvImportFailure: (message) => `导入失败：${message}`,
+    tabularCsvImport: "导入用于训练的表格 CSV",
+    tabularCsvDescription: "监督分类的显式配置：不自动补值、不隐式编码，并使用带种子的声明式划分。",
+    tabularCsvFile: "表格 CSV 文件",
+    featureColumns: "特征列（逗号分隔）",
+    targetColumn: "目标列",
+    groupColumn: "分组/资产列（可选）",
+    timeColumn: "时间列（可选）",
+    excludedColumns: "排除列（逗号分隔）",
+    labelNature: "标签性质",
+    splitStrategy: "划分策略",
+    splitSeed: "随机种子",
+    trainFraction: "训练比例",
+    validationFraction: "验证比例",
+    testFraction: "测试比例",
+    importTabularCsv: "导入表格配置",
+    importingTabularCsv: "正在导入表格 CSV…",
+    tabularCsvImportSuccess: (rows) => `导入完成：已验证并保存 ${rows} 行表格数据。`,
+    tabularCsvImportFailure: (message) => `表格导入失败：${message}`,
     eyebrow: "离线查看", overview: "概览", searchAssets: "搜索资产",
     scenarioResults: "场景结果", scenarioAlerts: "场景提示",
     assetDetail: "资产详情", assetResults: "资产结果", assetAlerts: "资产提示",
@@ -330,6 +384,7 @@ let timer = null;
 let scenarioRequest = 0;
 let workspaceRootText = null;
 let csvImportStatus = null;
+let tabularCsvImportStatus = null;
 let scoresByModelAndAsset = new Map();
 let resultsById = new Map();
 let scoreResultsByAssetModelTime = new Map();
@@ -1176,6 +1231,199 @@ async function refreshScenarioList(preferredScenarioId = null) {
   populateScenarioList(scenarios, preferredScenarioId);
 }
 
+function renderTabularCsvImportStatus() {
+  const status = $("tabular-csv-import-status");
+  if (!status) return;
+  if (tabularCsvImportStatus?.type === "pending") {
+    status.textContent = t().importingTabularCsv;
+  } else if (tabularCsvImportStatus?.type === "success") {
+    status.textContent = t().tabularCsvImportSuccess(tabularCsvImportStatus.rows);
+  } else if (tabularCsvImportStatus?.type === "error") {
+    status.textContent = t().tabularCsvImportFailure(tabularCsvImportStatus.message);
+  }
+}
+
+async function refreshTabularDatasets() {
+  const response = await fetch("/api/datasets");
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const datasets = await response.json();
+  const select = $("training-dataset-select");
+  select.replaceChildren();
+  for (const dataset of datasets.filter((item) => item.dataset_type === "tabular_training")) {
+    const option = document.createElement("option");
+    option.value = dataset.dataset_id;
+    option.textContent = `${dataset.dataset_id} (${dataset.row_count ?? "?"} rows)`;
+    select.append(option);
+  }
+  $("train-tabular-button").disabled = select.options.length === 0;
+}
+
+async function refreshArtifacts() {
+  const scenarioId = $("activation-scenario-id").value.trim();
+  const response = await fetch(`/api/artifacts?scenario_id=${encodeURIComponent(scenarioId)}&task=classification`);
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const artifacts = await response.json();
+  const select = $("activation-artifact-select");
+  select.replaceChildren();
+  const list = $("artifact-list");
+  list.replaceChildren();
+  for (const artifact of artifacts) {
+    const option = document.createElement("option");
+    option.value = artifact.artifact_id;
+    option.textContent = `${artifact.artifact_id}${artifact.compatible ? "" : " (non compatibile)"}`;
+    option.disabled = !artifact.compatible;
+    select.append(option);
+    const record = document.createElement("p");
+    record.textContent = artifact.compatible
+      ? `${artifact.artifact_id}: ${artifact.model}, ${artifact.validation_status}`
+      : `${artifact.artifact_id}: non utilizzabile - ${artifact.reason}`;
+    list.append(record);
+  }
+  $("activate-artifact-button").disabled = select.options.length === 0;
+}
+
+async function trainTabularModel() {
+  const datasetId = $("training-dataset-select").value;
+  const scenarioId = $("training-scenario-id").value.trim();
+  if (!datasetId || !scenarioId) return;
+  $("training-status").textContent = "Training in corso…";
+  try {
+    const response = await fetch("/api/train/tabular", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ dataset_id: datasetId, scenario_id: scenarioId }),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`);
+    $("training-status").textContent =
+      `Training completato: artefatto ${result.artifact_id}; run ${result.run_id}; ` +
+      `test accuracy=${result.metrics.test.accuracy.toFixed(3)}, F1=${result.metrics.test.f1.toFixed(3)}`;
+    $("activation-scenario-id").value = scenarioId;
+    await refreshArtifacts();
+  } catch (error) {
+    $("training-status").textContent = `Training non riuscito: ${error.message}`;
+  }
+}
+
+async function activateTabularArtifact() {
+  const artifactId = $("activation-artifact-select").value;
+  const scenarioId = $("activation-scenario-id").value.trim();
+  const reason = $("activation-reason").value.trim();
+  if (!artifactId || !scenarioId || !reason) {
+    $("activation-status").textContent = "Artefatto, scenario e motivo sono obbligatori.";
+    return;
+  }
+  try {
+    const response = await fetch("/api/artifacts/activate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        artifact_id: artifactId,
+        scenario_id: scenarioId,
+        task: "classification",
+        reason,
+      }),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`);
+    $("activation-status").textContent =
+      `Artefatto attivo: ${result.artifact_id} per ${result.scenario_id}/classification.`;
+  } catch (error) {
+    $("activation-status").textContent = `Attivazione non riuscita: ${error.message}`;
+  }
+}
+
+async function runTabularBatchInference() {
+  const file = $("batch-csv-file").files[0];
+  const scenarioId = $("batch-scenario-id").value.trim();
+  if (!file || !scenarioId) return;
+  $("batch-status").textContent = "Inferenza batch in corso…";
+  try {
+    const response = await fetch("/api/infer/batch", {
+      method: "POST",
+      headers: {
+        "Content-Type": "text/csv; charset=utf-8",
+        "X-Source-Filename": encodeURIComponent(file.name),
+        "X-Scenario-ID": encodeURIComponent(scenarioId),
+        "X-Task": "classification",
+      },
+      body: file,
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`);
+    $("batch-status").textContent =
+      `Inferenza completata: ${result.row_count} righe, artefatto ${result.artifact_id}.`;
+    const download = $("batch-download");
+    download.hidden = false;
+    download.textContent = "Scarica risultati CSV";
+    download.href =
+      `/api/batch-results/${encodeURIComponent(result.artifact_id)}/${encodeURIComponent(result.batch_id)}.csv`;
+  } catch (error) {
+    $("batch-status").textContent = `Inferenza non riuscita: ${error.message}`;
+  }
+}
+
+async function submitTabularCsvImport(event) {
+  event.preventDefault();
+  const file = $("tabular-csv-file").files[0];
+  if (!file) return;
+  const commaSeparated = (value) =>
+    value.split(",").map((item) => item.trim()).filter(Boolean);
+  let classMapping;
+  try {
+    classMapping = JSON.parse($("tabular-class-mapping").value);
+  } catch (error) {
+    tabularCsvImportStatus = { type: "error", message: "class_mapping must be valid JSON" };
+    renderTabularCsvImportStatus();
+    return;
+  }
+  const profile = {
+    profile_version: "0.2.0",
+    task: "classification",
+    feature_columns: commaSeparated($("tabular-feature-columns").value),
+    target_column: $("tabular-target-column").value.trim(),
+    class_mapping: classMapping,
+    group_column: $("tabular-group-column").value.trim() || null,
+    time_column: $("tabular-time-column").value.trim() || null,
+    excluded_columns: commaSeparated($("tabular-excluded-columns").value),
+    missing_values: "reject",
+    label_nature: $("tabular-label-nature").value,
+    split: {
+      strategy: $("tabular-split-strategy").value,
+      seed: Number($("tabular-split-seed").value),
+      train_fraction: Number($("tabular-train-fraction").value),
+      validation_fraction: Number($("tabular-validation-fraction").value),
+      test_fraction: Number($("tabular-test-fraction").value),
+    },
+  };
+  const headers = {
+    "Content-Type": "text/csv; charset=utf-8",
+    "X-Source-Filename": encodeURIComponent(file.name),
+    "X-Tabular-Profile": encodeURIComponent(JSON.stringify(profile)),
+  };
+  const button = $("tabular-csv-import-submit");
+  button.disabled = true;
+  tabularCsvImportStatus = { type: "pending" };
+  renderTabularCsvImportStatus();
+  try {
+    const response = await fetch("/api/import/tabular-csv", {
+      method: "POST",
+      headers,
+      body: file,
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`);
+    tabularCsvImportStatus = { type: "success", rows: result.row_count };
+    renderTabularCsvImportStatus();
+    await refreshTabularDatasets();
+  } catch (error) {
+    tabularCsvImportStatus = { type: "error", message: error.message };
+    renderTabularCsvImportStatus();
+  } finally {
+    button.disabled = false;
+  }
+}
+
 async function submitCsvImport(event) {
   event.preventDefault();
   const file = $("csv-file").files[0];
@@ -1250,6 +1498,15 @@ async function submitCsvImport(event) {
 $("maintenance-view-button").addEventListener("click", () => setView("maintenance"));
 $("data-models-view-button").addEventListener("click", () => setView("data-models"));
 $("csv-import-form").addEventListener("submit", submitCsvImport);
+$("tabular-csv-import-form").addEventListener("submit", submitTabularCsvImport);
+$("train-tabular-button").addEventListener("click", trainTabularModel);
+$("activate-artifact-button").addEventListener("click", activateTabularArtifact);
+$("batch-inference-button").addEventListener("click", runTabularBatchInference);
+$("activation-scenario-id").addEventListener("change", () => {
+  refreshArtifacts().catch((error) => {
+    $("activation-status").textContent = `Impossibile aggiornare gli artefatti: ${error.message}`;
+  });
+});
 $("language").addEventListener("change", setLanguage);
 $("scenario-select").addEventListener("change", (event) => loadScenario(event.target.value));
 $("asset-search").addEventListener("input", renderAssetList);
@@ -1314,3 +1571,9 @@ refreshScenarioList()
     $("error").hidden = false;
     $("error").textContent = `${t().loadError}: ${error.message}`;
   });
+refreshTabularDatasets().catch((error) => {
+  $("training-status").textContent = `Impossibile caricare i dataset: ${error.message}`;
+});
+refreshArtifacts().catch((error) => {
+  $("activation-status").textContent = `Impossibile caricare gli artefatti: ${error.message}`;
+});

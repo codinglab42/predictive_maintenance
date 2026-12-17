@@ -7,6 +7,8 @@ from tempfile import TemporaryDirectory
 from src.csv_import import (
     MAX_CSV_BYTES,
     MAX_CSV_DATA_ROWS,
+    MAX_TABULAR_FEATURES,
+    import_tabular_training_csv,
     import_temporal_observations_csv,
 )
 
@@ -128,6 +130,94 @@ class TemporalCsvImportTests(unittest.TestCase):
             )
         with self.assertRaisesRegex(ValueError, "row data limit"):
             import_temporal_observations_csv(rows_path, self.mapping, self.scenario)
+
+
+class TabularCsvImportTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary_directory = TemporaryDirectory()
+        self.addCleanup(temporary_directory.cleanup)
+        self.directory = Path(temporary_directory.name)
+        self.profile = {
+            "profile_version": "0.2.0",
+            "task": "classification",
+            "feature_columns": ["temperature", "vibration"],
+            "target_column": "failure",
+            "class_mapping": {"0": 0, "1": 1},
+            "group_column": "asset",
+            "time_column": None,
+            "excluded_columns": [],
+            "missing_values": "reject",
+            "label_nature": "synthetic",
+            "split": {
+                "strategy": "grouped_by_asset",
+                "seed": 42,
+                "train_fraction": 0.6,
+                "validation_fraction": 0.2,
+                "test_fraction": 0.2,
+            },
+        }
+
+    def _write_csv(self, content: str) -> Path:
+        path = self.directory / "training.csv"
+        path.write_text(content, encoding="utf-8")
+        return path
+
+    def test_imports_explicit_numeric_features_and_target(self) -> None:
+        path = self._write_csv(
+            "temperature,vibration,asset,failure,notes\n"
+            "20.5,0.3,A,0,ignored\n"
+            "21.0,0.8,B,1,ignored\n"
+        )
+
+        document = import_tabular_training_csv(path, self.profile)
+
+        self.assertEqual(document["dataset_type"], "tabular_training")
+        self.assertEqual(document["row_count"], 2)
+        self.assertEqual(document["rows"][0]["temperature"], 20.5)
+        self.assertEqual(document["rows"][1]["failure"], 1.0)
+        self.assertNotIn("notes", document["rows"][0])
+
+    def test_rejects_missing_values_non_numeric_features_and_missing_columns(self) -> None:
+        path = self._write_csv(
+            "temperature,vibration,asset,failure\n"
+            "20.5,,A,0\n"
+        )
+        with self.assertRaisesRegex(ValueError, "missing feature"):
+            import_tabular_training_csv(path, self.profile)
+
+        path = self._write_csv(
+            "temperature,vibration,asset,failure\n"
+            "hot,0.3,A,0\n"
+        )
+        with self.assertRaisesRegex(ValueError, "non-numeric feature"):
+            import_tabular_training_csv(path, self.profile)
+
+        path = self._write_csv("temperature,asset,failure\n20.5,A,0\n")
+        with self.assertRaisesRegex(ValueError, "missing profile columns"):
+            import_tabular_training_csv(path, self.profile)
+
+    def test_requires_explicit_valid_profile_and_feature_limit(self) -> None:
+        profile = dict(self.profile)
+        profile["feature_columns"] = [
+            f"feature_{index}" for index in range(MAX_TABULAR_FEATURES + 1)
+        ]
+        with self.assertRaisesRegex(ValueError, "feature limit"):
+            import_tabular_training_csv(self._write_csv("unused\n1\n"), profile)
+
+        profile = dict(self.profile)
+        profile["split"] = dict(self.profile["split"], seed=-1)
+        with self.assertRaisesRegex(ValueError, "seed"):
+            import_tabular_training_csv(self._write_csv("unused\n1\n"), profile)
+
+        profile = dict(self.profile)
+        profile["split"] = dict(
+            self.profile["split"],
+            train_fraction=0.5,
+            validation_fraction=0.5,
+            test_fraction=0.5,
+        )
+        with self.assertRaisesRegex(ValueError, "sum to 1"):
+            import_tabular_training_csv(self._write_csv("unused\n1\n"), profile)
 
 
 if __name__ == "__main__":

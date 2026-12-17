@@ -64,6 +64,68 @@ import scripts.dashboard
             thread.join()
             server.server_close()
 
+    def test_imports_tabular_training_csv_profile(self) -> None:
+        with TemporaryDirectory() as directory:
+            workspace_root = Path(directory) / "workspace"
+            server = ThreadingHTTPServer(
+                ("127.0.0.1", 0),
+                partial(
+                    DashboardHandler,
+                    payload=b"{}",
+                    workspace_root=workspace_root,
+                    scenario_descriptors=[],
+                    scenario_payloads={},
+                    scenario_lock=threading.Lock(),
+                ),
+            )
+            thread = threading.Thread(target=server.serve_forever)
+            thread.start()
+            root = f"http://127.0.0.1:{server.server_port}"
+            profile = {
+                "profile_version": "0.2.0",
+                "task": "classification",
+                "feature_columns": ["temperature", "vibration"],
+                "target_column": "failure",
+                "class_mapping": {"0": 0, "1": 1},
+                "group_column": "asset",
+                "time_column": None,
+                "excluded_columns": [],
+                "missing_values": "reject",
+                "label_nature": "synthetic",
+                "split": {
+                    "strategy": "grouped_by_asset",
+                    "seed": 42,
+                    "train_fraction": 0.6,
+                    "validation_fraction": 0.2,
+                    "test_fraction": 0.2,
+                },
+            }
+            headers = {
+                "Content-Type": "text/csv; charset=utf-8",
+                "X-Source-Filename": quote("training.csv", safe=""),
+                "X-Tabular-Profile": quote(json.dumps(profile), safe=""),
+            }
+            request = Request(
+                f"{root}/api/import/tabular-csv",
+                data=(
+                    "temperature,vibration,asset,failure\n"
+                    "20.5,0.3,A,0\n"
+                    "21.0,0.8,B,1\n"
+                ).encode("utf-8"),
+                headers=headers,
+                method="POST",
+            )
+            try:
+                with urlopen(request) as response:
+                    self.assertEqual(response.status, 201)
+                    imported = json.load(response)
+                self.assertEqual(imported["dataset_type"], "tabular_training")
+                self.assertEqual(imported["row_count"], 2)
+            finally:
+                server.shutdown()
+                thread.join()
+                server.server_close()
+
     def test_serves_registered_scenarios_and_rejects_unknown_scenario_ids(self) -> None:
         primary_payload = json.dumps({"scenario": {"scenario_id": "ims"}}).encode()
         synthetic_payload = json.dumps({"scenario": {"scenario_id": "synthetic"}}).encode()

@@ -7,6 +7,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from src.local_workspace import (
+    import_tabular_csv_to_workspace,
     import_temporal_csv_to_workspace,
     load_workspace_datasets,
 )
@@ -82,6 +83,49 @@ class LocalWorkspaceImportTests(unittest.TestCase):
             )
 
         self.assertFalse(self.workspace.exists())
+
+    def test_import_persists_and_reloads_tabular_training_profile(self) -> None:
+        source_path = self.directory / "training.csv"
+        source_path.write_text(
+            "temperature,vibration,asset,failure\n"
+            "20.5,0.3,A,0\n"
+            "21.0,0.8,B,1\n",
+            encoding="utf-8",
+        )
+        profile = {
+            "profile_version": "0.2.0",
+            "task": "classification",
+            "feature_columns": ["temperature", "vibration"],
+            "target_column": "failure",
+            "class_mapping": {"0": 0, "1": 1},
+            "group_column": "asset",
+            "time_column": None,
+            "excluded_columns": [],
+            "missing_values": "reject",
+            "label_nature": "synthetic",
+            "split": {
+                "strategy": "grouped_by_asset",
+                "seed": 42,
+                "train_fraction": 0.6,
+                "validation_fraction": 0.2,
+                "test_fraction": 0.2,
+            },
+        }
+
+        result = import_tabular_csv_to_workspace(
+            source_path, profile, self.workspace
+        )
+        loaded = load_workspace_datasets(self.workspace)
+
+        self.assertEqual(result.dataset_type if hasattr(result, "dataset_type") else result.manifest["dataset_type"], "tabular_training")
+        self.assertEqual(len(loaded), 1)
+        self.assertEqual(loaded[0].manifest["profile"], profile)
+        self.assertEqual(loaded[0].contract["row_count"], 2)
+
+        stored_source = result.dataset_path / "source" / source_path.name
+        stored_source.write_text("changed", encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "source checksum mismatch"):
+            load_workspace_datasets(self.workspace)
 
 
 if __name__ == "__main__":

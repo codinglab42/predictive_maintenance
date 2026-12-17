@@ -4,25 +4,38 @@
 from __future__ import annotations
 
 import json
+import re
 from functools import partial
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import threading
-from urllib.parse import unquote
+from urllib.parse import parse_qs, unquote, urlparse
 
 from plotly.offline import get_plotlyjs
 
 from backend import build_dashboard_contract, load_dashboard_data
 from src.dashboard_contract import normalize_dashboard_contract
 from src.csv_import import MAX_CSV_BYTES
-from src.local_workspace import import_temporal_csv_to_workspace, load_workspace_datasets
+from src.local_workspace import (
+    import_tabular_csv_to_workspace,
+    import_temporal_csv_to_workspace,
+    load_workspace_datasets,
+)
+from src.tabular_training import train_tabular_gradient_boosting
+from src.artifact_management import (
+    activate_artifact,
+    load_active_artifacts,
+    load_verified_artifact,
+    run_batch_inference,
+)
 
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
 SYNTHETIC_SCENARIO_PATH = Path(__file__).resolve().parent / "data/samples/dashboard-synthetic.json"
 TEMPORAL_CSV_IMPORT_PATH = "/api/import/temporal-csv"
+TABULAR_CSV_IMPORT_PATH = "/api/import/tabular-csv"
 
 
 def build_payload(scenario_id: str = "nasa-ims-2nd-test") -> dict[str, object]:
@@ -64,7 +77,89 @@ class DashboardHandler(BaseHTTPRequestHandler):
             "/app.js": ("app.js", "text/javascript; charset=utf-8"),
             "/style.css": ("style.css", "text/css; charset=utf-8"),
         }
-        if self.path in {"/api/replay", "/api/scenario/nasa-ims-2nd-test"}:
+        if self.path.startswith("/api/batch-results/") and self.workspace_root is not None:
+            parts = self.path.removeprefix("/api/batch-results/").split("/")
+            if len(parts) != 2:
+                self.send_error(404)
+                return
+            artifact_id, batch_name = parts
+            if not artifact_id or not re.fullmatch(r"[0-9a-f]+", artifact_id):
+                self.send_error(404)
+                return
+            if not re.fullmatch(r"[0-9a-f]+\.csv", batch_name):
+                self.send_error(404)
+                return
+            batch_path = self.workspace_root / "artifacts" / artifact_id / "batch-results" / batch_name
+            if not batch_path.is_file():
+                self.send_error(404)
+                return
+            content = batch_path.read_bytes()
+            content_type = "text/csv; charset=utf-8"
+            self.send_response(200)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Length", str(len(content)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(content)
+            return
+        if self.path == "/api/datasets" and self.workspace_root is not None:
+            datasets = [
+                {
+                    "dataset_id": item.dataset_id,
+                    "dataset_type": item.manifest["dataset_type"],
+                    "row_count": item.contract.get("row_count"),
+                }
+                for item in load_workspace_datasets(self.workspace_root)
+            ]
+            content = json.dumps(datasets, allow_nan=False).encode("utf-8")
+            content_type = "application/json; charset=utf-8"
+        elif self.path.startswith("/api/artifacts") and self.workspace_root is not None:
+            query = parse_qs(urlparse(self.path).query)
+            scenario_id = query.get("scenario_id", [None])[0]
+            task = query.get("task", ["classification"])[0]
+            artifacts = []
+            for artifact_directory in sorted((self.workspace_root / "artifacts").glob("*")):
+                if not artifact_directory.is_dir():
+                    continue
+                try:
+                    loaded = load_verified_artifact(
+                        self.workspace_root,
+                        artifact_directory.name,
+                    )
+                except ValueError:
+                    artifacts.append({
+                        "artifact_id": artifact_directory.name,
+                        "compatible": False,
+                        "reason": "Artifact manifest, checksum or schema is invalid.",
+                    })
+                    continue
+                manifest = loaded.manifest
+                compatible = (
+                    (scenario_id is None or manifest.get("scenario_id") == scenario_id)
+                    and manifest.get("task") == task
+                )
+                artifacts.append({
+                    "artifact_id": loaded.artifact_id,
+                    "scenario_id": manifest["scenario_id"],
+                    "task": manifest["task"],
+                    "model": manifest["model"],
+                    "engine_version": manifest["engine_version"],
+                    "label_nature": manifest["label_nature"],
+                    "validation_status": manifest["validation_status"],
+                    "metrics": manifest["metrics"],
+                    "compatible": compatible,
+                    "reason": None if compatible else "Scenario/task compatibility mismatch.",
+                })
+            content = json.dumps(artifacts, allow_nan=False).encode("utf-8")
+            content_type = "application/json; charset=utf-8"
+        elif self.path == "/api/active-artifacts" and self.workspace_root is not None:
+            content = json.dumps(
+                {"manifest_version": "0.2.0", "active": load_active_artifacts(self.workspace_root)},
+                allow_nan=False,
+            ).encode("utf-8")
+            content_type = "application/json; charset=utf-8"
+        elif self.path in {"/api/replay", "/api/scenario/nasa-ims-2nd-test"}:
             content, content_type = self.payload, "application/json; charset=utf-8"
         elif self.path == "/api/scenarios" and self.scenario_descriptors is not None:
             if self.scenario_lock is None:
@@ -112,11 +207,138 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.wfile.write(content)
 
     def do_POST(self) -> None:
-        if self.path != TEMPORAL_CSV_IMPORT_PATH:
+        if self.path not in {
+            TEMPORAL_CSV_IMPORT_PATH,
+            TABULAR_CSV_IMPORT_PATH,
+            "/api/train/tabular",
+            "/api/artifacts/activate",
+            "/api/infer/batch",
+        }:
             self.send_error(404)
             return
         if self.workspace_root is None or self.scenario_descriptors is None:
             self._send_json(503, {"error": "CSV import is not configured on this server."})
+            return
+        if self.path in {"/api/train/tabular", "/api/artifacts/activate"}:
+            if self.headers.get("Transfer-Encoding") is not None:
+                self._send_json(400, {"error": "Chunked JSON uploads are not supported."})
+                return
+            try:
+                content_length = int(self.headers.get("Content-Length", ""))
+            except ValueError:
+                self._send_json(400, {"error": "A valid Content-Length header is required."})
+                return
+            if content_length <= 0:
+                self._send_json(400, {"error": "The JSON upload is empty."})
+                return
+            if self.headers.get_content_type() != "application/json":
+                self._send_json(415, {"error": "Content-Type must be application/json."})
+                return
+            try:
+                request_document = json.loads(self.rfile.read(content_length).decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError) as error:
+                self._send_json(400, {"error": f"Invalid JSON: {error}"})
+                return
+            if not isinstance(request_document, dict):
+                self._send_json(400, {"error": "JSON request must be an object."})
+                return
+            try:
+                if self.path == "/api/train/tabular":
+                    dataset_id = request_document.get("dataset_id")
+                    scenario_id = request_document.get("scenario_id")
+                    if not isinstance(dataset_id, str) or not dataset_id:
+                        raise ValueError("dataset_id is required")
+                    if not isinstance(scenario_id, str) or not scenario_id:
+                        raise ValueError("scenario_id is required")
+                    dataset = next(
+                        (
+                            item for item in load_workspace_datasets(self.workspace_root)
+                            if item.dataset_id == dataset_id
+                        ),
+                        None,
+                    )
+                    if dataset is None:
+                        raise ValueError("tabular dataset was not found")
+                    result = train_tabular_gradient_boosting(
+                        dataset.contract,
+                        self.workspace_root,
+                        scenario_id,
+                    )
+                    self._send_json(
+                        201,
+                        {
+                            "run_id": result.run_id,
+                            "artifact_id": result.artifact_id,
+                            "metrics": result.metrics,
+                            "manifest": result.manifest,
+                        },
+                    )
+                else:
+                    artifact_id = request_document.get("artifact_id")
+                    scenario_id = request_document.get("scenario_id")
+                    task = request_document.get("task")
+                    reason = request_document.get("reason")
+                    if not isinstance(artifact_id, str) or not isinstance(scenario_id, str):
+                        raise ValueError("artifact_id and scenario_id are required")
+                    if not isinstance(task, str) or not isinstance(reason, str):
+                        raise ValueError("task and reason are required")
+                    reference = activate_artifact(
+                        self.workspace_root,
+                        artifact_id,
+                        scenario_id,
+                        task,
+                        reason,
+                    )
+                    self._send_json(200, reference)
+            except (ValueError, RuntimeError, OSError) as error:
+                self._send_json(400, {"error": str(error)})
+            return
+        if self.path == "/api/infer/batch":
+            if self.headers.get("Transfer-Encoding") is not None:
+                self._send_json(400, {"error": "Chunked CSV uploads are not supported."})
+                return
+            try:
+                content_length = int(self.headers.get("Content-Length", ""))
+            except ValueError:
+                self._send_json(400, {"error": "A valid Content-Length header is required."})
+                return
+            if content_length <= 0 or content_length > 10 * 1024 * 1024:
+                self._send_json(413, {"error": "CSV upload exceeds the approved limit."})
+                return
+            if self.headers.get_content_type() != "text/csv":
+                self._send_json(415, {"error": "Content-Type must be text/csv."})
+                return
+            scenario_id = unquote(self.headers.get("X-Scenario-ID", "")).strip()
+            task = unquote(self.headers.get("X-Task", "")).strip()
+            source_name = unquote(self.headers.get("X-Source-Filename", "")).strip()
+            source_name = Path(source_name.replace("\\", "/")).name
+            if not scenario_id or task != "classification" or not source_name:
+                self._send_json(400, {"error": "Scenario, classification task and source filename are required."})
+                return
+            body = self.rfile.read(content_length)
+            try:
+                with TemporaryDirectory(prefix="maintora-batch-upload-") as directory:
+                    upload_path = Path(directory) / source_name
+                    upload_path.write_bytes(body)
+                    result = run_batch_inference(
+                        self.workspace_root,
+                        scenario_id,
+                        task,
+                        upload_path,
+                    )
+            except (ValueError, OSError, RuntimeError) as error:
+                self._send_json(400, {"error": str(error)})
+                return
+            self._send_json(
+                201,
+                {
+                    "batch_id": result.batch_id,
+                    "batch_path": str(result.batch_path),
+                    "artifact_id": result.artifact_id,
+                    "row_count": result.row_count,
+                    "manifest": result.manifest,
+                },
+            )
             return
         if self.headers.get("Transfer-Encoding") is not None:
             self._send_json(400, {"error": "Chunked CSV uploads are not supported."})
@@ -141,27 +363,37 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self._send_json(400, {"error": "CSV upload ended before Content-Length bytes arrived."})
             return
         try:
-            column_mapping = self._json_header("X-Column-Mapping")
-            scenario = self._json_header("X-Scenario-Metadata")
-            if not isinstance(column_mapping, dict) or not isinstance(scenario, dict):
-                raise ValueError("CSV mapping and scenario metadata must be JSON objects")
             source_name = unquote(self.headers.get("X-Source-Filename", ""))
             source_name = Path(source_name.replace("\\", "/")).name
             if not source_name or Path(source_name).suffix.lower() != ".csv":
                 raise ValueError("The uploaded file must have a .csv filename")
-            timezone_convention = unquote(
-                self.headers.get("X-Timezone-Convention", "")
-            ) or None
             with TemporaryDirectory(prefix="maintora-csv-upload-") as directory:
                 upload_path = Path(directory) / source_name
                 upload_path.write_bytes(body)
-                result = import_temporal_csv_to_workspace(
-                    upload_path,
-                    column_mapping,
-                    scenario,
-                    self.workspace_root,
-                    timezone_convention=timezone_convention,
-                )
+                if self.path == TEMPORAL_CSV_IMPORT_PATH:
+                    column_mapping = self._json_header("X-Column-Mapping")
+                    scenario = self._json_header("X-Scenario-Metadata")
+                    if not isinstance(column_mapping, dict) or not isinstance(scenario, dict):
+                        raise ValueError("CSV mapping and scenario metadata must be JSON objects")
+                    timezone_convention = unquote(
+                        self.headers.get("X-Timezone-Convention", "")
+                    ) or None
+                    result = import_temporal_csv_to_workspace(
+                        upload_path,
+                        column_mapping,
+                        scenario,
+                        self.workspace_root,
+                        timezone_convention=timezone_convention,
+                    )
+                else:
+                    profile = self._json_header("X-Tabular-Profile")
+                    if not isinstance(profile, dict):
+                        raise ValueError("Tabular profile must be a JSON object")
+                    result = import_tabular_csv_to_workspace(
+                        upload_path,
+                        profile,
+                        self.workspace_root,
+                    )
         except (json.JSONDecodeError, ValueError) as error:
             self._send_json(400, {"error": str(error)})
             return
@@ -170,33 +402,43 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self._send_json(500, {"error": f"CSV could not be saved to the workspace: {error}"})
             return
 
-        scenario_id = f"dataset-{result.dataset_id}"
-        scenario_record = result.contract["scenario"]
-        descriptor = {
-            "scenario_id": scenario_id,
-            "scenario_name": str(
-                scenario_record.get("scenario_name", scenario_record["scenario_id"])
-            ),
-            "scenario_type": str(scenario_record["scenario_type"]),
-        }
-        payload = json.dumps(result.contract, allow_nan=False).encode("utf-8")
-        if self.scenario_lock is None:
-            self.scenario_payloads[scenario_id] = payload
-            self.scenario_descriptors.append(descriptor)
-        else:
-            with self.scenario_lock:
+        if self.path == TEMPORAL_CSV_IMPORT_PATH:
+            scenario_id = f"dataset-{result.dataset_id}"
+            scenario_record = result.contract["scenario"]
+            descriptor = {
+                "scenario_id": scenario_id,
+                "scenario_name": str(
+                    scenario_record.get("scenario_name", scenario_record["scenario_id"])
+                ),
+                "scenario_type": str(scenario_record["scenario_type"]),
+            }
+            payload = json.dumps(result.contract, allow_nan=False).encode("utf-8")
+            if self.scenario_lock is None:
                 self.scenario_payloads[scenario_id] = payload
                 self.scenario_descriptors.append(descriptor)
-        self._send_json(
-            201,
-            {
-                **descriptor,
-                "dataset_id": result.dataset_id,
-                "asset_count": len(result.contract["assets"]),
-                "observation_count": len(result.contract["observations"]),
-                "rejected_count": result.contract["validation"]["rejected_count"],
-            },
-        )
+            else:
+                with self.scenario_lock:
+                    self.scenario_payloads[scenario_id] = payload
+                    self.scenario_descriptors.append(descriptor)
+            self._send_json(
+                201,
+                {
+                    **descriptor,
+                    "dataset_id": result.dataset_id,
+                    "asset_count": len(result.contract["assets"]),
+                    "observation_count": len(result.contract["observations"]),
+                    "rejected_count": result.contract["validation"]["rejected_count"],
+                },
+            )
+        else:
+            self._send_json(
+                201,
+                {
+                    "dataset_id": result.dataset_id,
+                    "dataset_type": "tabular_training",
+                    "row_count": result.contract["row_count"],
+                },
+            )
 
     def _json_header(self, name: str) -> object:
         value = self.headers.get(name)
