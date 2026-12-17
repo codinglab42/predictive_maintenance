@@ -152,6 +152,38 @@ class TabularReleaseTests(unittest.TestCase):
         self.assertIn("synthetic-classification", lines[1])
         self.assertIn("GradientBoostingClassifier", lines[1])
 
+    def test_active_artifact_key_can_distinguish_target_type(self) -> None:
+        with patch("src.tabular_training.load_ml_core", return_value=FakeCore()):
+            trained = train_tabular_gradient_boosting(
+                self.contract,
+                self.workspace,
+                "target-type-scenario",
+            )
+
+        reference = activate_artifact(
+            self.workspace,
+            trained.artifact_id,
+            "target-type-scenario",
+            "classification",
+            "Binary classification target type test",
+            "binary_classification",
+        )
+
+        loaded = get_active_artifact(
+            self.workspace,
+            "target-type-scenario",
+            "classification",
+            "binary_classification",
+        )
+        self.assertEqual(reference["artifact_id"], loaded.artifact_id)
+        with self.assertRaisesRegex(ValueError, "no active artifact"):
+            get_active_artifact(
+                self.workspace,
+                "target-type-scenario",
+                "classification",
+                "continuous_generic",
+            )
+
     def test_incompatible_active_artifact_is_not_run(self) -> None:
         with patch("src.tabular_training.load_ml_core", return_value=FakeCore()):
             trained = train_tabular_gradient_boosting(

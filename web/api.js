@@ -1,0 +1,73 @@
+"use strict";
+
+window.MaintoraApi = (() => {
+  async function requestJson(path, options = {}) {
+    const response = await fetch(path, options);
+    const result = await response.json();
+    if (!response.ok) {
+      throw new Error(result.error ?? `HTTP ${response.status}`);
+    }
+    return result;
+  }
+
+  return {
+    getJson: (path) => requestJson(path),
+    getScenarios: () => requestJson("/api/scenarios"),
+    getScenario: (scenarioId) =>
+      requestJson(`/api/scenario/${encodeURIComponent(scenarioId)}`),
+    getDatasets: () => requestJson("/api/datasets"),
+    getArtifacts: (scenarioId, task) =>
+      requestJson(
+        `/api/artifacts?scenario_id=${encodeURIComponent(scenarioId)}&task=${encodeURIComponent(task)}`,
+      ),
+    getActiveArtifacts: () => requestJson("/api/active-artifacts"),
+    getConfig: () => requestJson("/api/config"),
+    trainTabular: (datasetId, scenarioId) =>
+      requestJson("/api/train/tabular", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          dataset_id: datasetId,
+          scenario_id: scenarioId,
+        }),
+      }),
+    activateArtifact: (artifactId, scenarioId, task, targetType, reason) =>
+      requestJson("/api/artifacts/activate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          artifact_id: artifactId,
+          scenario_id: scenarioId,
+          task,
+          target_type: targetType,
+          reason,
+        }),
+      }),
+    importTabularCsv: (file, profile, headers) =>
+      requestJson("/api/import/tabular-csv", {
+        method: "POST",
+        headers: {
+          ...headers,
+          "X-Tabular-Profile": encodeURIComponent(JSON.stringify(profile)),
+        },
+        body: file,
+      }),
+    importTemporalCsv: (file, headers) =>
+      requestJson("/api/import/temporal-csv", {
+        method: "POST",
+        headers,
+        body: file,
+      }),
+    runBatchInference: (file, scenarioId, task) =>
+      requestJson("/api/infer/batch", {
+        method: "POST",
+        headers: {
+          "Content-Type": "text/csv; charset=utf-8",
+          "X-Source-Filename": encodeURIComponent(file.name),
+          "X-Scenario-ID": encodeURIComponent(scenarioId),
+          "X-Task": task,
+        },
+        body: file,
+      }),
+  };
+})();

@@ -62,11 +62,18 @@ def load_verified_artifact(workspace_root: Path, artifact_id: str) -> ArtifactLo
         raise ValueError("unsupported artifact manifest version")
     if manifest.get("artifact_id") != artifact_id:
         raise ValueError("artifact manifest ID mismatch")
-    if manifest.get("model") != "GradientBoostingClassifier":
+    model_name = manifest.get("model")
+    if model_name not in {
+        "GradientBoostingClassifier",
+        "GradientBoostingRegressor",
+        "DecisionTreeRegressor",
+        "RandomForestRegressor",
+    }:
         raise ValueError("artifact model is not supported")
     if manifest.get("engine_version") != "ml_core 4.7.0":
         raise ValueError("artifact engine version is incompatible")
-    if manifest.get("task") != "classification":
+    task = manifest.get("task")
+    if task not in {"classification", "regression"}:
         raise ValueError("artifact task is incompatible")
     feature_columns = manifest.get("feature_columns")
     class_mapping = manifest.get("class_mapping")
@@ -106,28 +113,39 @@ def activate_artifact(
     scenario_id: str,
     task: str,
     reason: str,
+    target_type: str = "binary_classification",
 ) -> dict[str, object]:
     if not reason.strip():
         raise ValueError("activation reason must not be empty")
-    if task != "classification":
-        raise ValueError("only the classification task is supported")
+    if task not in {"classification", "regression"}:
+        raise ValueError("only classification and regression tasks are supported")
+    if not isinstance(target_type, str) or not target_type.strip():
+        raise ValueError("target_type must be a non-empty string")
     loaded = load_verified_artifact(workspace_root, artifact_id)
     manifest = loaded.manifest
     if manifest.get("scenario_id") != scenario_id:
         raise ValueError("artifact scenario is incompatible with activation scenario")
     if manifest.get("task") != task:
         raise ValueError("artifact task is incompatible with activation task")
+    manifest_target_type = manifest.get("target_type")
+    if manifest_target_type is not None and manifest_target_type != target_type:
+        raise ValueError("artifact target type is incompatible with activation target type")
 
     workspace_root.mkdir(parents=True, exist_ok=True)
     active_path = workspace_root / ACTIVE_ARTIFACTS_FILE
     previous_active = load_active_artifacts(workspace_root)
-    key = f"{scenario_id}/{task}"
+    key = (
+        f"{scenario_id}/{task}"
+        if task == "classification" and target_type == "binary_classification"
+        else f"{scenario_id}/{task}/{target_type}"
+    )
     previous = previous_active.get(key)
     previous_id = previous.get("artifact_id") if isinstance(previous, dict) else None
     timestamp = datetime.now(timezone.utc).isoformat()
     reference = {
         "scenario_id": scenario_id,
         "task": task,
+        "target_type": target_type,
         "artifact_id": artifact_id,
         "model_sha256": manifest["model_sha256"],
         "activated_at_utc": timestamp,
@@ -159,9 +177,21 @@ def get_active_artifact(
     workspace_root: Path,
     scenario_id: str,
     task: str,
+    target_type: str = "binary_classification",
 ) -> ArtifactLoadResult:
     active = load_active_artifacts(workspace_root)
-    reference = active.get(f"{scenario_id}/{task}")
+    key = (
+        f"{scenario_id}/{task}"
+        if task == "classification" and target_type == "binary_classification"
+        else f"{scenario_id}/{task}/{target_type}"
+    )
+    reference = active.get(key)
+    if (
+        reference is None
+        and task == "classification"
+        and target_type == "binary_classification"
+    ):
+        reference = active.get(f"{scenario_id}/{task}")
     if not isinstance(reference, dict):
         raise ValueError("no active artifact is registered for this scenario and task")
     artifact_id = reference.get("artifact_id")
@@ -172,6 +202,9 @@ def get_active_artifact(
         raise ValueError("active artifact scenario is incompatible; activation was not changed")
     if loaded.manifest.get("task") != task:
         raise ValueError("active artifact task is incompatible; activation was not changed")
+    manifest_target_type = loaded.manifest.get("target_type")
+    if manifest_target_type is not None and manifest_target_type != target_type:
+        raise ValueError("active artifact target type is incompatible; activation was not changed")
     if reference.get("model_sha256") != loaded.manifest["model_sha256"]:
         raise ValueError("active artifact checksum is incompatible; activation was not changed")
     return loaded

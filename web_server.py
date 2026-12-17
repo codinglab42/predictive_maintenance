@@ -26,9 +26,12 @@ from src.local_workspace import (
 from src.tabular_training import train_tabular_gradient_boosting
 from src.artifact_management import (
     activate_artifact,
-    load_active_artifacts,
-    load_verified_artifact,
     run_batch_inference,
+)
+from src.application_services import (
+    get_active_catalog,
+    list_artifacts,
+    list_datasets,
 )
 
 
@@ -74,6 +77,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         files = {
             "/": ("index.html", "text/html; charset=utf-8"),
+            "/api.js": ("api.js", "text/javascript; charset=utf-8"),
             "/app.js": ("app.js", "text/javascript; charset=utf-8"),
             "/style.css": ("style.css", "text/css; charset=utf-8"),
         }
@@ -104,58 +108,19 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self.wfile.write(content)
             return
         if self.path == "/api/datasets" and self.workspace_root is not None:
-            datasets = [
-                {
-                    "dataset_id": item.dataset_id,
-                    "dataset_type": item.manifest["dataset_type"],
-                    "row_count": item.contract.get("row_count"),
-                }
-                for item in load_workspace_datasets(self.workspace_root)
-            ]
+            datasets = list_datasets(self.workspace_root)
             content = json.dumps(datasets, allow_nan=False).encode("utf-8")
             content_type = "application/json; charset=utf-8"
         elif self.path.startswith("/api/artifacts") and self.workspace_root is not None:
             query = parse_qs(urlparse(self.path).query)
             scenario_id = query.get("scenario_id", [None])[0]
             task = query.get("task", ["classification"])[0]
-            artifacts = []
-            for artifact_directory in sorted((self.workspace_root / "artifacts").glob("*")):
-                if not artifact_directory.is_dir():
-                    continue
-                try:
-                    loaded = load_verified_artifact(
-                        self.workspace_root,
-                        artifact_directory.name,
-                    )
-                except ValueError:
-                    artifacts.append({
-                        "artifact_id": artifact_directory.name,
-                        "compatible": False,
-                        "reason": "Artifact manifest, checksum or schema is invalid.",
-                    })
-                    continue
-                manifest = loaded.manifest
-                compatible = (
-                    (scenario_id is None or manifest.get("scenario_id") == scenario_id)
-                    and manifest.get("task") == task
-                )
-                artifacts.append({
-                    "artifact_id": loaded.artifact_id,
-                    "scenario_id": manifest["scenario_id"],
-                    "task": manifest["task"],
-                    "model": manifest["model"],
-                    "engine_version": manifest["engine_version"],
-                    "label_nature": manifest["label_nature"],
-                    "validation_status": manifest["validation_status"],
-                    "metrics": manifest["metrics"],
-                    "compatible": compatible,
-                    "reason": None if compatible else "Scenario/task compatibility mismatch.",
-                })
+            artifacts = list_artifacts(self.workspace_root, scenario_id, task)
             content = json.dumps(artifacts, allow_nan=False).encode("utf-8")
             content_type = "application/json; charset=utf-8"
         elif self.path == "/api/active-artifacts" and self.workspace_root is not None:
             content = json.dumps(
-                {"manifest_version": "0.2.0", "active": load_active_artifacts(self.workspace_root)},
+                get_active_catalog(self.workspace_root),
                 allow_nan=False,
             ).encode("utf-8")
             content_type = "application/json; charset=utf-8"
@@ -278,16 +243,26 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     scenario_id = request_document.get("scenario_id")
                     task = request_document.get("task")
                     reason = request_document.get("reason")
+                    target_type = request_document.get("target_type")
                     if not isinstance(artifact_id, str) or not isinstance(scenario_id, str):
                         raise ValueError("artifact_id and scenario_id are required")
                     if not isinstance(task, str) or not isinstance(reason, str):
                         raise ValueError("task and reason are required")
+                    if target_type is None:
+                        target_type = (
+                            "binary_classification"
+                            if task == "classification"
+                            else "continuous_generic"
+                        )
+                    if not isinstance(target_type, str):
+                        raise ValueError("target_type must be a string")
                     reference = activate_artifact(
                         self.workspace_root,
                         artifact_id,
                         scenario_id,
                         task,
                         reason,
+                        target_type,
                     )
                     self._send_json(200, reference)
             except (ValueError, RuntimeError, OSError) as error:

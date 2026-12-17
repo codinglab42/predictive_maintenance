@@ -1103,9 +1103,7 @@ async function loadScenario(scenarioId) {
   const request = ++scenarioRequest;
   setScenarioLoading(true);
   try {
-    const response = await fetch(`/api/scenario/${encodeURIComponent(scenarioId)}`);
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const loaded = await response.json();
+    const loaded = await window.MaintoraApi.getScenario(scenarioId);
     if (request !== scenarioRequest) return;
     if (!loaded || !loaded.scenario || !Array.isArray(loaded.assets)) {
       throw new Error("Invalid scenario contract received from server.");
@@ -1222,9 +1220,7 @@ function renderCsvImportStatus() {
 }
 
 async function refreshScenarioList(preferredScenarioId = null) {
-  const response = await fetch("/api/scenarios");
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  const scenarios = await response.json();
+  const scenarios = await window.MaintoraApi.getScenarios();
   if (!Array.isArray(scenarios) || scenarios.length === 0) {
     throw new Error("No scenarios are available.");
   }
@@ -1244,9 +1240,7 @@ function renderTabularCsvImportStatus() {
 }
 
 async function refreshTabularDatasets() {
-  const response = await fetch("/api/datasets");
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  const datasets = await response.json();
+  const datasets = await window.MaintoraApi.getDatasets();
   const select = $("training-dataset-select");
   select.replaceChildren();
   for (const dataset of datasets.filter((item) => item.dataset_type === "tabular_training")) {
@@ -1260,9 +1254,10 @@ async function refreshTabularDatasets() {
 
 async function refreshArtifacts() {
   const scenarioId = $("activation-scenario-id").value.trim();
-  const response = await fetch(`/api/artifacts?scenario_id=${encodeURIComponent(scenarioId)}&task=classification`);
-  if (!response.ok) throw new Error(`HTTP ${response.status}`);
-  const artifacts = await response.json();
+  const artifacts = await window.MaintoraApi.getArtifacts(
+    scenarioId,
+    "classification",
+  );
   const select = $("activation-artifact-select");
   select.replaceChildren();
   const list = $("artifact-list");
@@ -1288,13 +1283,10 @@ async function trainTabularModel() {
   if (!datasetId || !scenarioId) return;
   $("training-status").textContent = "Training in corso…";
   try {
-    const response = await fetch("/api/train/tabular", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ dataset_id: datasetId, scenario_id: scenarioId }),
-    });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`);
+    const result = await window.MaintoraApi.trainTabular(
+      datasetId,
+      scenarioId,
+    );
     $("training-status").textContent =
       `Training completato: artefatto ${result.artifact_id}; run ${result.run_id}; ` +
       `test accuracy=${result.metrics.test.accuracy.toFixed(3)}, F1=${result.metrics.test.f1.toFixed(3)}`;
@@ -1314,18 +1306,13 @@ async function activateTabularArtifact() {
     return;
   }
   try {
-    const response = await fetch("/api/artifacts/activate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        artifact_id: artifactId,
-        scenario_id: scenarioId,
-        task: "classification",
-        reason,
-      }),
-    });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`);
+    const result = await window.MaintoraApi.activateArtifact(
+      artifactId,
+      scenarioId,
+      "classification",
+      "binary_classification",
+      reason,
+    );
     $("activation-status").textContent =
       `Artefatto attivo: ${result.artifact_id} per ${result.scenario_id}/classification.`;
   } catch (error) {
@@ -1339,18 +1326,11 @@ async function runTabularBatchInference() {
   if (!file || !scenarioId) return;
   $("batch-status").textContent = "Inferenza batch in corso…";
   try {
-    const response = await fetch("/api/infer/batch", {
-      method: "POST",
-      headers: {
-        "Content-Type": "text/csv; charset=utf-8",
-        "X-Source-Filename": encodeURIComponent(file.name),
-        "X-Scenario-ID": encodeURIComponent(scenarioId),
-        "X-Task": "classification",
-      },
-      body: file,
-    });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`);
+    const result = await window.MaintoraApi.runBatchInference(
+      file,
+      scenarioId,
+      "classification",
+    );
     $("batch-status").textContent =
       `Inferenza completata: ${result.row_count} righe, artefatto ${result.artifact_id}.`;
     const download = $("batch-download");
@@ -1399,20 +1379,17 @@ async function submitTabularCsvImport(event) {
   const headers = {
     "Content-Type": "text/csv; charset=utf-8",
     "X-Source-Filename": encodeURIComponent(file.name),
-    "X-Tabular-Profile": encodeURIComponent(JSON.stringify(profile)),
   };
   const button = $("tabular-csv-import-submit");
   button.disabled = true;
   tabularCsvImportStatus = { type: "pending" };
   renderTabularCsvImportStatus();
   try {
-    const response = await fetch("/api/import/tabular-csv", {
-      method: "POST",
+    const result = await window.MaintoraApi.importTabularCsv(
+      file,
+      profile,
       headers,
-      body: file,
-    });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`);
+    );
     tabularCsvImportStatus = { type: "success", rows: result.row_count };
     renderTabularCsvImportStatus();
     await refreshTabularDatasets();
@@ -1471,13 +1448,7 @@ async function submitCsvImport(event) {
   csvImportStatus = { type: "pending" };
   renderCsvImportStatus();
   try {
-    const response = await fetch("/api/import/temporal-csv", {
-      method: "POST",
-      headers,
-      body: file,
-    });
-    const result = await response.json();
-    if (!response.ok) throw new Error(result.error ?? `HTTP ${response.status}`);
+    const result = await window.MaintoraApi.importTemporalCsv(file, headers);
     csvImportStatus = {
       type: "success",
       assets: result.asset_count,
@@ -1553,11 +1524,7 @@ $("technical-view").addEventListener("toggle", () => {
 $("csv").addEventListener("click", () => download("csv"));
 $("txt").addEventListener("click", () => download("txt"));
 
-fetch("/api/config")
-  .then((response) => {
-    if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    return response.json();
-  })
+window.MaintoraApi.getConfig()
   .then((config) => {
     workspaceRootText = config.workspace_root;
     $("workspace-path").textContent = t().workspacePath(workspaceRootText);

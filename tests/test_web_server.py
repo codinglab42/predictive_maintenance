@@ -49,6 +49,7 @@ import scripts.dashboard
                 self.assertEqual(response.headers["Cache-Control"], "no-store")
             for path, content_type in (
                 ("/", "text/html"),
+                ("/api.js", "text/javascript"),
                 ("/app.js", "text/javascript"),
                 ("/style.css", "text/css"),
                 ("/plotly.min.js", "text/javascript"),
