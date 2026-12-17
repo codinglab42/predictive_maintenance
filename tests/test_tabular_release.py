@@ -14,6 +14,11 @@ from src.artifact_management import (
     run_batch_inference,
 )
 from src.tabular_training import split_tabular_indices, train_tabular_gradient_boosting
+from src.regression_training import (
+    regression_metrics,
+    split_regression_indices,
+    train_regression_model,
+)
 
 
 class FakeGradientBoostingClassifier:
@@ -152,6 +157,71 @@ class TabularReleaseTests(unittest.TestCase):
         self.assertIn("synthetic-classification", lines[1])
         self.assertIn("GradientBoostingClassifier", lines[1])
 
+    def test_synthetic_rul_artifact_activation_and_batch(self) -> None:
+        profile = {
+            "profile_version": "0.3.0",
+            "task": "regression",
+            "target_type": "rul",
+            "feature_columns": ["cycle", "temperature"],
+            "target_column": "rul",
+            "group_column": "asset",
+            "time_column": "time",
+            "excluded_columns": [],
+            "missing_values": "reject",
+            "label_nature": "synthetic",
+            "horizon": {"unit": "cycles", "event": "failure"},
+            "rul_derivation": "provided",
+            "rul_tolerance": {"type": "absolute", "value": 0.0, "unit": "cycles"},
+            "censored_policy": "exclude_with_count",
+            "negative_rul_policy": "reject_file",
+            "rul_cap": None,
+            "split": {
+                "strategy": "grouped_by_asset",
+                "seed": 42,
+                "train_fraction": 0.6,
+                "validation_fraction": 0.2,
+                "test_fraction": 0.2,
+            },
+        }
+        rows = [
+            {
+                "asset": f"A{index // 3}",
+                "time": index,
+                "cycle": float(index),
+                "temperature": float(index % 4),
+                "rul": float(12 - index % 12),
+            }
+            for index in range(12)
+        ]
+        contract = {
+            "contract_version": "0.3.0",
+            "dataset_type": "tabular_training",
+            "profile": profile,
+            "rows": rows,
+        }
+        with patch("src.regression_training.load_ml_core", return_value=FakeCore()):
+            trained = train_regression_model(
+                contract,
+                self.workspace,
+                "synthetic-rul",
+                "constant",
+            )
+        activate_artifact(
+            self.workspace,
+            trained.artifact_id,
+            "synthetic-rul",
+            "regression",
+            "Synthetic RUL gate",
+            "rul",
+        )
+        loaded = get_active_artifact(
+            self.workspace,
+            "synthetic-rul",
+            "regression",
+            "rul",
+        )
+        self.assertEqual(loaded.artifact_id, trained.artifact_id)
+
     def test_active_artifact_key_can_distinguish_target_type(self) -> None:
         with patch("src.tabular_training.load_ml_core", return_value=FakeCore()):
             trained = train_tabular_gradient_boosting(
@@ -200,6 +270,109 @@ class TabularReleaseTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "no active artifact"):
             get_active_artifact(self.workspace, "scenario-b", "classification")
+
+
+    def test_regression_split_is_asset_disjoint_and_reproducible(self) -> None:
+        profile = {
+            "task": "regression",
+            "target_type": "rul",
+            "group_column": "asset",
+            "time_column": "time",
+            "split": {
+                "strategy": "grouped_by_asset",
+                "seed": 42,
+                "train_fraction": 0.6,
+                "validation_fraction": 0.2,
+                "test_fraction": 0.2,
+            },
+        }
+        rows = [
+            {"asset": f"A{i}", "time": i * 10, "rul": float(100 - i)}
+            for i in range(10)
+        ]
+        first = split_regression_indices(rows, profile)
+        second = split_regression_indices(rows, profile)
+        self.assertEqual(first, second)
+        groups = [
+            {rows[index]["asset"] for index in partition}
+            for partition in first
+        ]
+        self.assertTrue(groups[0].isdisjoint(groups[1]))
+        self.assertTrue(groups[0].isdisjoint(groups[2]))
+        self.assertTrue(groups[1].isdisjoint(groups[2]))
+
+    def test_rul_requires_grouped_asset_split(self) -> None:
+        profile = {
+            "task": "regression",
+            "target_type": "rul",
+            "group_column": "asset",
+            "time_column": "time",
+            "split": {
+                "strategy": "random_iid",
+                "seed": 42,
+                "train_fraction": 0.6,
+                "validation_fraction": 0.2,
+                "test_fraction": 0.2,
+            },
+        }
+        rows = [{"asset": f"A{i}", "time": i, "rul": float(i)} for i in range(6)]
+        with self.assertRaisesRegex(ValueError, "grouped_by_asset"):
+            split_regression_indices(rows, profile)
+
+    def test_regression_metrics_and_constant_baseline(self) -> None:
+        y_true = np.asarray([10.0, 20.0, 30.0])
+        y_pred = np.asarray([12.0, 18.0, 30.0])
+        metrics = regression_metrics(y_true, y_pred)
+        self.assertAlmostEqual(metrics["mae"], 4.0 / 3.0)
+        self.assertAlmostEqual(metrics["bias_predicted_minus_observed"], -0.0)
+
+    def test_synthetic_regression_training_persists_consumed_test_state(self) -> None:
+        profile = {
+            "profile_version": "0.3.0",
+            "task": "regression",
+            "target_type": "rul",
+            "feature_columns": ["cycle", "temperature"],
+            "target_column": "rul",
+            "group_column": "asset",
+            "time_column": "time",
+            "excluded_columns": [],
+            "missing_values": "reject",
+            "label_nature": "synthetic",
+            "split": {
+                "strategy": "grouped_by_asset",
+                "seed": 42,
+                "train_fraction": 0.6,
+                "validation_fraction": 0.2,
+                "test_fraction": 0.2,
+            },
+        }
+        rows = [
+            {
+                "asset": f"A{index // 4}",
+                "time": index,
+                "cycle": float(index),
+                "temperature": float(index % 5),
+                "rul": float(max(0, 12 - (index % 4))),
+            }
+            for index in range(12)
+        ]
+        contract = {
+            "contract_version": "0.3.0",
+            "dataset_type": "tabular_training",
+            "profile": profile,
+            "rows": rows,
+            "row_count": len(rows),
+        }
+        with patch("src.regression_training.load_ml_core", return_value=FakeCore()):
+            result = train_regression_model(
+                contract,
+                self.workspace,
+                "synthetic-rul",
+                "constant",
+            )
+        self.assertEqual(result.manifest["test_set_status"], "consumed")
+        self.assertEqual(result.manifest["target_type"], "rul")
+        self.assertTrue((result.artifact_path / "manifest.json").is_file())
 
 
 if __name__ == "__main__":

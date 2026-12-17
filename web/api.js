@@ -31,6 +31,16 @@ window.MaintoraApi = (() => {
           scenario_id: scenarioId,
         }),
       }),
+    trainRegression: (datasetId, scenarioId, modelName) =>
+      requestJson("/api/train/regression", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          dataset_id: datasetId,
+          scenario_id: scenarioId,
+          model_name: modelName,
+        }),
+      }),
     activateArtifact: (artifactId, scenarioId, task, targetType, reason) =>
       requestJson("/api/artifacts/activate", {
         method: "POST",
@@ -58,7 +68,12 @@ window.MaintoraApi = (() => {
         headers,
         body: file,
       }),
-    runBatchInference: (file, scenarioId, task) =>
+    runBatchInference: (
+      file,
+      scenarioId,
+      task,
+      targetType = "binary_classification",
+    ) =>
       requestJson("/api/infer/batch", {
         method: "POST",
         headers: {
@@ -66,6 +81,7 @@ window.MaintoraApi = (() => {
           "X-Source-Filename": encodeURIComponent(file.name),
           "X-Scenario-ID": encodeURIComponent(scenarioId),
           "X-Task": task,
+          "X-Target-Type": encodeURIComponent(targetType),
         },
         body: file,
       }),

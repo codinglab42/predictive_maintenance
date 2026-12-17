@@ -1265,6 +1265,9 @@ async function refreshArtifacts() {
   for (const artifact of artifacts) {
     const option = document.createElement("option");
     option.value = artifact.artifact_id;
+    option.dataset.targetType =
+      artifact.target_type || "binary_classification";
+    option.dataset.task = artifact.task || "classification";
     option.textContent = `${artifact.artifact_id}${artifact.compatible ? "" : " (non compatibile)"}`;
     option.disabled = !artifact.compatible;
     select.append(option);
@@ -1299,6 +1302,10 @@ async function trainTabularModel() {
 
 async function activateTabularArtifact() {
   const artifactId = $("activation-artifact-select").value;
+  const selectedArtifact = $("activation-artifact-select").selectedOptions[0];
+  const targetType =
+    selectedArtifact?.dataset.targetType || "binary_classification";
+  const task = selectedArtifact?.dataset.task || "classification";
   const scenarioId = $("activation-scenario-id").value.trim();
   const reason = $("activation-reason").value.trim();
   if (!artifactId || !scenarioId || !reason) {
@@ -1309,8 +1316,8 @@ async function activateTabularArtifact() {
     const result = await window.MaintoraApi.activateArtifact(
       artifactId,
       scenarioId,
-      "classification",
-      "binary_classification",
+      task,
+      targetType,
       reason,
     );
     $("activation-status").textContent =
@@ -1340,6 +1347,107 @@ async function runTabularBatchInference() {
       `/api/batch-results/${encodeURIComponent(result.artifact_id)}/${encodeURIComponent(result.batch_id)}.csv`;
   } catch (error) {
     $("batch-status").textContent = `Inferenza non riuscita: ${error.message}`;
+  }
+}
+
+async function refreshRulDatasets() {
+  const datasets = await window.MaintoraApi.getDatasets();
+  const select = $("rul-dataset-select");
+  select.replaceChildren();
+  for (const dataset of datasets.filter((item) =>
+    item.dataset_type === "tabular_training"
+  )) {
+    const option = document.createElement("option");
+    option.value = dataset.dataset_id;
+    option.textContent = `${dataset.dataset_id} (${dataset.row_count ?? "?"} rows)`;
+    select.append(option);
+  }
+  $("rul-training-button").disabled = select.options.length === 0;
+}
+
+async function submitRulProfile(event) {
+  event.preventEvent?.();
+  event.preventDefault();
+  const file = $("rul-csv-file").files[0];
+  if (!file) return;
+  const derivation = $("rul-derivation").value;
+  const profile = {
+    profile_version: "0.3.0",
+    task: "regression",
+    target_type: "rul",
+    feature_columns: $("rul-feature-columns").value
+      .split(",")
+      .map((item) => item.trim())
+      .filter(Boolean),
+    target_column: $("rul-target-column").value.trim(),
+    group_column: $("rul-group-column").value.trim(),
+    time_column: $("rul-time-column").value.trim(),
+    event_time_column: $("rul-event-time-column").value.trim() || null,
+    excluded_columns: [],
+    missing_values: "reject",
+    label_nature: $("rul-label-nature").value,
+    horizon: {
+      unit: $("rul-horizon-unit").value,
+      event: $("rul-horizon-event").value.trim(),
+    },
+    rul_derivation: derivation,
+    rul_tolerance: {
+      type: "absolute",
+      value: Number($("rul-tolerance").value),
+      unit: $("rul-horizon-unit").value,
+    },
+    censored_policy: $("rul-censored-policy").value,
+    negative_rul_policy: $("rul-negative-policy").value,
+    rul_cap: $("rul-cap").value === ""
+      ? null
+      : Number($("rul-cap").value),
+    split: {
+      strategy: "grouped_by_asset",
+      seed: Number($("rul-split-seed").value),
+      train_fraction: 0.6,
+      validation_fraction: 0.2,
+      test_fraction: 0.2,
+    },
+  };
+  const headers = {
+    "Content-Type": "text/csv; charset=utf-8",
+    "X-Source-Filename": encodeURIComponent(file.name),
+  };
+  try {
+    $("rul-profile-status").textContent = "Validazione profilo RUL in corso…";
+    const result = await window.MaintoraApi.importTabularCsv(
+      file,
+      profile,
+      headers,
+    );
+    $("rul-profile-status").textContent =
+      `Profilo RUL importato: ${result.row_count} righe salvate nel workspace.`;
+    await refreshRulDatasets();
+  } catch (error) {
+    $("rul-profile-status").textContent =
+      `Import RUL non riuscito: ${error.message}`;
+  }
+}
+
+async function trainRulModel() {
+  const datasetId = $("rul-dataset-select").value;
+  const scenarioId = $("rul-training-scenario").value.trim();
+  const modelName = $("rul-model-select").value;
+  if (!datasetId || !scenarioId) return;
+  try {
+    $("rul-training-status").textContent = "Training RUL in corso…";
+    const result = await window.MaintoraApi.trainRegression(
+      datasetId,
+      scenarioId,
+      modelName,
+    );
+    $("rul-training-status").textContent =
+      `Training RUL completato: artefatto ${result.artifact_id}; ` +
+      `MAE test=${result.metrics.test.mae.toFixed(3)}, ` +
+      `RMSE test=${result.metrics.test.rmse.toFixed(3)}.`;
+  } catch (error) {
+    $("rul-training-status").textContent =
+      `Training RUL non riuscito: ${error.message}`;
   }
 }
 
@@ -1470,7 +1578,9 @@ $("maintenance-view-button").addEventListener("click", () => setView("maintenanc
 $("data-models-view-button").addEventListener("click", () => setView("data-models"));
 $("csv-import-form").addEventListener("submit", submitCsvImport);
 $("tabular-csv-import-form").addEventListener("submit", submitTabularCsvImport);
+$("rul-profile-form").addEventListener("submit", submitRulProfile);
 $("train-tabular-button").addEventListener("click", trainTabularModel);
+$("rul-training-button").addEventListener("click", trainRulModel);
 $("activate-artifact-button").addEventListener("click", activateTabularArtifact);
 $("batch-inference-button").addEventListener("click", runTabularBatchInference);
 $("activation-scenario-id").addEventListener("change", () => {
@@ -1540,6 +1650,10 @@ refreshScenarioList()
   });
 refreshTabularDatasets().catch((error) => {
   $("training-status").textContent = `Impossibile caricare i dataset: ${error.message}`;
+});
+refreshRulDatasets().catch((error) => {
+  $("rul-profile-status").textContent =
+    `Impossibile aggiornare i dataset RUL: ${error.message}`;
 });
 refreshArtifacts().catch((error) => {
   $("activation-status").textContent = `Impossibile caricare gli artefatti: ${error.message}`;

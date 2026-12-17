@@ -24,6 +24,7 @@ from src.local_workspace import (
     load_workspace_datasets,
 )
 from src.tabular_training import train_tabular_gradient_boosting
+from src.regression_training import train_regression_model
 from src.artifact_management import (
     activate_artifact,
     run_batch_inference,
@@ -176,6 +177,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             TEMPORAL_CSV_IMPORT_PATH,
             TABULAR_CSV_IMPORT_PATH,
             "/api/train/tabular",
+            "/api/train/regression",
             "/api/artifacts/activate",
             "/api/infer/batch",
         }:
@@ -184,7 +186,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if self.workspace_root is None or self.scenario_descriptors is None:
             self._send_json(503, {"error": "CSV import is not configured on this server."})
             return
-        if self.path in {"/api/train/tabular", "/api/artifacts/activate"}:
+        if self.path in {
+            "/api/train/tabular",
+            "/api/train/regression",
+            "/api/artifacts/activate",
+        }:
             if self.headers.get("Transfer-Encoding") is not None:
                 self._send_json(400, {"error": "Chunked JSON uploads are not supported."})
                 return
@@ -208,7 +214,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._send_json(400, {"error": "JSON request must be an object."})
                 return
             try:
-                if self.path == "/api/train/tabular":
+                if self.path in {"/api/train/tabular", "/api/train/regression"}:
                     dataset_id = request_document.get("dataset_id")
                     scenario_id = request_document.get("scenario_id")
                     if not isinstance(dataset_id, str) or not dataset_id:
@@ -224,11 +230,22 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     )
                     if dataset is None:
                         raise ValueError("tabular dataset was not found")
-                    result = train_tabular_gradient_boosting(
-                        dataset.contract,
-                        self.workspace_root,
-                        scenario_id,
-                    )
+                    if self.path == "/api/train/tabular":
+                        result = train_tabular_gradient_boosting(
+                            dataset.contract,
+                            self.workspace_root,
+                            scenario_id,
+                        )
+                    else:
+                        model_name = request_document.get("model_name")
+                        if not isinstance(model_name, str):
+                            raise ValueError("model_name is required")
+                        result = train_regression_model(
+                            dataset.contract,
+                            self.workspace_root,
+                            scenario_id,
+                            model_name,
+                        )
                     self._send_json(
                         201,
                         {
@@ -285,10 +302,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 return
             scenario_id = unquote(self.headers.get("X-Scenario-ID", "")).strip()
             task = unquote(self.headers.get("X-Task", "")).strip()
+            target_type = unquote(
+                self.headers.get("X-Target-Type", "")
+            ).strip() or "binary_classification"
             source_name = unquote(self.headers.get("X-Source-Filename", "")).strip()
             source_name = Path(source_name.replace("\\", "/")).name
-            if not scenario_id or task != "classification" or not source_name:
-                self._send_json(400, {"error": "Scenario, classification task and source filename are required."})
+            if not scenario_id or task not in {"classification", "regression"} or not source_name:
+                self._send_json(400, {"error": "Scenario, supported task and source filename are required."})
                 return
             body = self.rfile.read(content_length)
             try:
@@ -300,6 +320,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         scenario_id,
                         task,
                         upload_path,
+                        target_type,
                     )
             except (ValueError, OSError, RuntimeError) as error:
                 self._send_json(400, {"error": str(error)})

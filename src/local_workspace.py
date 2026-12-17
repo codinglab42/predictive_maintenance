@@ -15,6 +15,7 @@ from src.csv_import import (
     MAX_CSV_BYTES,
     import_tabular_training_csv,
     import_temporal_observations_csv,
+    validate_regression_profile,
     validate_tabular_training_profile,
 )
 from src.dashboard_contract import normalize_dashboard_contract
@@ -72,7 +73,7 @@ def import_temporal_csv_to_workspace(
             encoding="utf-8",
         )
         manifest: dict[str, object] = {
-            "manifest_version": "0.2.0",
+            "manifest_version": contract["contract_version"],
             "dataset_id": dataset_id,
             "dataset_type": "temporal_observations",
             "contract_version": contract["contract_version"],
@@ -135,7 +136,7 @@ def import_tabular_csv_to_workspace(
             encoding="utf-8",
         )
         manifest: dict[str, object] = {
-            "manifest_version": "0.2.0",
+            "manifest_version": contract["contract_version"],
             "dataset_id": dataset_id,
             "dataset_type": "tabular_training",
             "contract_version": contract["contract_version"],
@@ -187,7 +188,7 @@ def load_workspace_datasets(workspace_root: Path) -> list[DatasetImportResult]:
             raise ValueError(f"persisted dataset metadata must be JSON objects: {dataset_path}")
         dataset_type = manifest.get("dataset_type")
         if (
-            manifest.get("manifest_version") != "0.2.0"
+            manifest.get("manifest_version") not in {"0.2.0", "0.3.0"}
             or dataset_type not in {"temporal_observations", "tabular_training"}
             or manifest.get("dataset_id") != dataset_path.name
             or manifest.get("contract_file") != "contract.json"
@@ -206,15 +207,19 @@ def load_workspace_datasets(workspace_root: Path) -> list[DatasetImportResult]:
             except ValueError as error:
                 raise ValueError(f"persisted dataset contract is invalid: {contract_path}: {error}") from error
         elif (
-            contract.get("contract_version") != "0.2.0"
+            contract.get("contract_version") not in {"0.2.0", "0.3.0"}
             or contract.get("dataset_type") != "tabular_training"
             or not isinstance(contract.get("profile"), dict)
             or not isinstance(contract.get("rows"), list)
         ):
             raise ValueError(f"persisted tabular dataset contract is invalid: {contract_path}")
         else:
+            profile = contract["profile"]
             try:
-                validate_tabular_training_profile(contract["profile"])
+                if profile.get("task") == "regression":
+                    validate_regression_profile(profile)
+                else:
+                    validate_tabular_training_profile(profile)
             except ValueError as error:
                 raise ValueError(
                     f"persisted tabular profile is invalid: {contract_path}: {error}"

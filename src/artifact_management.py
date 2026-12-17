@@ -58,7 +58,7 @@ def load_verified_artifact(workspace_root: Path, artifact_id: str) -> ArtifactLo
         raise ValueError(f"could not read artifact manifest {manifest_path}: {error}") from error
     if not isinstance(manifest, dict):
         raise ValueError(f"artifact manifest must be a JSON object: {manifest_path}")
-    if manifest.get("manifest_version") != "0.2.0":
+    if manifest.get("manifest_version") not in {"0.2.0", "0.3.0"}:
         raise ValueError("unsupported artifact manifest version")
     if manifest.get("artifact_id") != artifact_id:
         raise ValueError("artifact manifest ID mismatch")
@@ -68,6 +68,7 @@ def load_verified_artifact(workspace_root: Path, artifact_id: str) -> ArtifactLo
         "GradientBoostingRegressor",
         "DecisionTreeRegressor",
         "RandomForestRegressor",
+        "constant",
     }:
         raise ValueError("artifact model is not supported")
     if manifest.get("engine_version") != "ml_core 4.7.0":
@@ -79,7 +80,9 @@ def load_verified_artifact(workspace_root: Path, artifact_id: str) -> ArtifactLo
     class_mapping = manifest.get("class_mapping")
     if not isinstance(feature_columns, list) or not feature_columns or len(feature_columns) > 128:
         raise ValueError("artifact feature schema is invalid")
-    if not isinstance(class_mapping, dict) or len(class_mapping) != 2:
+    if task == "classification" and (
+        not isinstance(class_mapping, dict) or len(class_mapping) != 2
+    ):
         raise ValueError("artifact class mapping is invalid")
     if not model_path.is_file():
         raise ValueError(f"artifact model file is missing: {model_path}")
@@ -215,8 +218,9 @@ def run_batch_inference(
     scenario_id: str,
     task: str,
     source_path: Path,
+    target_type: str = "binary_classification",
 ) -> BatchInferenceResult:
-    loaded = get_active_artifact(workspace_root, scenario_id, task)
+    loaded = get_active_artifact(workspace_root, scenario_id, task, target_type)
     manifest = loaded.manifest
     feature_columns = list(manifest["feature_columns"])
     try:
@@ -281,18 +285,34 @@ def run_batch_inference(
         [[record[column] for column in feature_columns] for record in rows],
         dtype=np.float64,
     )
-    model = load_ml_core().GradientBoostingClassifier()
-    model.load(str(loaded.artifact_path / "model.bin"))
-    predicted = np.asarray(model.predict(np.asfortranarray(X)), dtype=np.float64).reshape(-1)
+    model_name = manifest["model"]
+    if model_name == "constant":
+        constant_document = json.loads(
+            (loaded.artifact_path / "model.bin").read_text(encoding="utf-8")
+        )
+        constant_baseline = float(constant_document["constant_baseline"])
+        predicted = np.full(len(rows), constant_baseline, dtype=np.float64)
+    else:
+        model_type = getattr(load_ml_core(), model_name)
+        model = model_type()
+        model.load(str(loaded.artifact_path / "model.bin"))
+        predicted = np.asarray(
+            model.predict(np.asfortranarray(X)),
+            dtype=np.float64,
+        ).reshape(-1)
     if predicted.shape != (len(rows),):
         raise ValueError("model returned an unexpected batch prediction shape")
     if not np.isfinite(predicted).all():
         raise ValueError("model returned non-finite batch predictions")
 
-    reverse_class_mapping = {
-        float(numeric): label
-        for label, numeric in manifest["class_mapping"].items()
-    }
+    reverse_class_mapping = (
+        {
+            float(numeric): label
+            for label, numeric in manifest["class_mapping"].items()
+        }
+        if manifest["task"] == "classification"
+        else None
+    )
     batch_id = uuid.uuid4().hex
     batch_directory = loaded.artifact_path / "batch-results"
     batch_directory.mkdir(parents=True, exist_ok=True)
@@ -322,7 +342,11 @@ def run_batch_inference(
                 "artifact_id": loaded.artifact_id,
                 "source_row": row_index,
                 **record,
-                "predicted_label": reverse_class_mapping.get(float(numeric_label), str(numeric_label)),
+                "predicted_label": (
+                    reverse_class_mapping.get(float(numeric_label), str(numeric_label))
+                    if reverse_class_mapping is not None
+                    else float(numeric_label)
+                ),
                 "predicted_numeric_label": float(numeric_label),
                 "label_nature": manifest["label_nature"],
                 "validation_status": manifest["validation_status"],

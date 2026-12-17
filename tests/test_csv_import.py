@@ -132,6 +132,74 @@ class TemporalCsvImportTests(unittest.TestCase):
             import_temporal_observations_csv(rows_path, self.mapping, self.scenario)
 
 
+class RegressionCsvImportTests(unittest.TestCase):
+    def setUp(self) -> None:
+        temporary_directory = TemporaryDirectory()
+        self.addCleanup(temporary_directory.cleanup)
+        self.directory = Path(temporary_directory.name)
+        self.profile = {
+            "profile_version": "0.3.0",
+            "task": "regression",
+            "target_type": "rul",
+            "feature_columns": ["cycle", "temperature"],
+            "target_column": "rul",
+            "group_column": "asset",
+            "time_column": "time",
+            "event_time_column": "event_time",
+            "excluded_columns": [],
+            "missing_values": "reject",
+            "label_nature": "synthetic",
+            "horizon": {"unit": "seconds", "event": "terminal failure"},
+            "rul_derivation": "provided",
+            "rul_tolerance": {"type": "absolute", "value": 0.0, "unit": "seconds"},
+            "censored_policy": "exclude_with_count",
+            "negative_rul_policy": "reject_file",
+            "rul_cap": None,
+            "split": {
+                "strategy": "grouped_by_asset",
+                "seed": 42,
+                "train_fraction": 0.6,
+                "validation_fraction": 0.2,
+                "test_fraction": 0.2,
+            },
+        }
+
+    def test_imports_provided_rul_profile(self) -> None:
+        path = self.directory / "rul.csv"
+        path.write_text(
+            "cycle,temperature,asset,time,rul\n"
+            "1,20,A,2026-01-01T00:00:00Z,10\n"
+            "2,21,B,2026-01-01T00:10:00Z,8\n",
+            encoding="utf-8",
+        )
+        document = import_tabular_training_csv(path, self.profile)
+        self.assertEqual(document["contract_version"], "0.3.0")
+        self.assertEqual(document["row_count"], 2)
+        self.assertEqual(document["rows"][0]["rul"], 10.0)
+
+    def test_rejects_random_split_for_rul(self) -> None:
+        path = self.directory / "rul.csv"
+        path.write_text(
+            "cycle,temperature,asset,time,rul\n"
+            "1,20,A,2026-01-01T00:00:00Z,10\n",
+            encoding="utf-8",
+        )
+        profile = dict(self.profile)
+        profile["split"] = dict(profile["split"], strategy="random_iid")
+        with self.assertRaisesRegex(ValueError, "grouped_by_asset"):
+            import_tabular_training_csv(path, profile)
+
+    def test_rejects_negative_rul(self) -> None:
+        path = self.directory / "rul.csv"
+        path.write_text(
+            "cycle,temperature,asset,time,rul\n"
+            "1,20,A,2026-01-01T00:00:00Z,-1\n",
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(ValueError, "negative RUL"):
+            import_tabular_training_csv(path, self.profile)
+
+
 class TabularCsvImportTests(unittest.TestCase):
     def setUp(self) -> None:
         temporary_directory = TemporaryDirectory()

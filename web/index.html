@@ -324,6 +324,119 @@
       <button id="batch-inference-button" type="button" data-text="runBatch">Esegui inferenza batch</button>
       <p id="batch-status" class="muted" role="status" aria-live="polite"></p>
       <a id="batch-download" hidden>Scarica risultati CSV</a>
+
+      <hr>
+      <h2 data-text="rulProfileHeading">Profilo RUL 0.3.0</h2>
+      <p class="banner">
+        Task di regressione con target continuo esplicito. RUL pubblica o sintetica
+        non costituisce validazione industriale.
+      </p>
+      <form id="rul-profile-form">
+        <label>
+          File CSV RUL
+          <input id="rul-csv-file" type="file" accept=".csv,text/csv" required>
+        </label>
+        <div class="form-grid">
+          <label>
+            Colonne feature (separate da virgola)
+            <input id="rul-feature-columns" required>
+          </label>
+          <label>
+            Colonna target RUL
+            <input id="rul-target-column" required>
+          </label>
+          <label>
+            Colonna asset
+            <input id="rul-group-column" required>
+          </label>
+          <label>
+            Colonna tempo
+            <input id="rul-time-column" required>
+          </label>
+          <label>
+            Natura target
+            <select id="rul-label-nature">
+              <option value="synthetic">synthetic</option>
+              <option value="proxy">proxy</option>
+              <option value="observed">observed</option>
+            </select>
+          </label>
+          <label>
+            Derivazione RUL
+            <select id="rul-derivation">
+              <option value="provided">provided</option>
+              <option value="derived">derived</option>
+            </select>
+          </label>
+          <label>
+            Colonna event_time (derived)
+            <input id="rul-event-time-column">
+          </label>
+          <label>
+            Tolleranza RUL
+            <input id="rul-tolerance" type="number" min="0" step="0.001" value="0" required>
+          </label>
+          <label>
+            Unit horizon
+            <select id="rul-horizon-unit">
+              <option value="cycles">cycles</option>
+              <option value="seconds">seconds</option>
+              <option value="minutes">minutes</option>
+              <option value="hours">hours</option>
+              <option value="days">days</option>
+            </select>
+          </label>
+          <label>
+            Evento terminale
+            <input id="rul-horizon-event" value="terminal failure" required>
+          </label>
+          <label>
+            Policy censura
+            <select id="rul-censored-policy">
+              <option value="exclude_with_count">exclude_with_count</option>
+              <option value="reject_file">reject_file</option>
+            </select>
+          </label>
+          <label>
+            RUL negative
+            <select id="rul-negative-policy">
+              <option value="reject_file">reject_file</option>
+              <option value="drop_and_count">drop_and_count</option>
+            </select>
+          </label>
+          <label>
+            Cap RUL (facoltativo)
+            <input id="rul-cap" type="number" min="0" step="0.1">
+          </label>
+          <label>
+            Seed
+            <input id="rul-split-seed" type="number" min="0" value="42" required>
+          </label>
+        </div>
+        <button type="submit">Importa profilo RUL</button>
+        <p id="rul-profile-status" class="muted" role="status" aria-live="polite"></p>
+      </form>
+
+      <h3>Training RUL</h3>
+      <label>
+        Dataset RUL
+        <select id="rul-dataset-select"></select>
+      </label>
+      <label>
+        Modello
+        <select id="rul-model-select">
+          <option value="constant">Baseline media target</option>
+          <option value="decision_tree">DecisionTreeRegressor</option>
+          <option value="random_forest">RandomForestRegressor</option>
+          <option value="gradient_boosting">GradientBoostingRegressor</option>
+        </select>
+      </label>
+      <label>
+        Scenario
+        <input id="rul-training-scenario" value="synthetic-rul">
+      </label>
+      <button id="rul-training-button" type="button">Addestra RUL</button>
+      <p id="rul-training-status" class="muted" role="status" aria-live="polite"></p>
     </section>
   </main>
 </body>

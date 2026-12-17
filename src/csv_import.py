@@ -156,11 +156,365 @@ def validate_tabular_training_profile(profile: Mapping[str, object]) -> dict[str
     return canonical
 
 
+def validate_regression_profile(profile: Mapping[str, object]) -> dict[str, object]:
+    """Validate and canonicalize a 0.3.0 continuous-regression or RUL profile."""
+    if not isinstance(profile, Mapping):
+        raise ValueError("regression profile must be a mapping")
+    if profile.get("profile_version") != "0.3.0":
+        raise ValueError("unsupported regression profile version")
+    if profile.get("task") != "regression":
+        raise ValueError("task must be regression")
+
+    target_type = profile.get("target_type")
+    if target_type not in {"continuous_generic", "rul"}:
+        raise ValueError("target_type must be continuous_generic or rul")
+
+    feature_columns = profile.get("feature_columns")
+    if not isinstance(feature_columns, list) or not feature_columns:
+        raise ValueError("regression profile requires at least one feature column")
+    if len(feature_columns) > MAX_TABULAR_FEATURES:
+        raise ValueError(
+            f"regression profile exceeds the {MAX_TABULAR_FEATURES}-feature limit"
+        )
+    if any(not isinstance(column, str) or not column.strip() for column in feature_columns):
+        raise ValueError("feature column names must be non-empty strings")
+    if len(set(feature_columns)) != len(feature_columns):
+        raise ValueError("feature columns must be distinct")
+
+    target_column = profile.get("target_column")
+    if not isinstance(target_column, str) or not target_column.strip():
+        raise ValueError("regression profile requires a target_column")
+    if target_column in feature_columns:
+        raise ValueError("target column must not also be a feature column")
+
+    group_column = profile.get("group_column")
+    time_column = profile.get("time_column")
+    if not isinstance(group_column, str) or not group_column.strip():
+        raise ValueError("regression profile requires group_column")
+    if not isinstance(time_column, str) or not time_column.strip():
+        raise ValueError("regression profile requires time_column")
+    if group_column in feature_columns or group_column == target_column:
+        raise ValueError("group column must be distinct from feature and target columns")
+    if time_column in feature_columns or time_column == target_column:
+        raise ValueError("time column must be distinct from feature and target columns")
+
+    label_nature = profile.get("label_nature")
+    if label_nature not in {"observed", "proxy", "synthetic"}:
+        raise ValueError("label_nature must be observed, proxy or synthetic")
+    if profile.get("missing_values") != "reject":
+        raise ValueError("regression profile requires missing_values='reject'")
+
+    horizon = profile.get("horizon")
+    if target_type == "continuous_generic":
+        if horizon not in {None, "not_applicable"}:
+            raise ValueError(
+                "generic continuous regression horizon must be not_applicable"
+            )
+        horizon = "not_applicable"
+    else:
+        if not isinstance(horizon, Mapping):
+            raise ValueError("RUL profile requires an explicit horizon object")
+        if not horizon.get("unit") or not horizon.get("event"):
+            raise ValueError("RUL horizon requires unit and event")
+        horizon = dict(horizon)
+
+    split = profile.get("split")
+    if not isinstance(split, Mapping):
+        raise ValueError("regression profile requires an explicit split configuration")
+    strategy = split.get("strategy")
+    if target_type == "rul":
+        if strategy != "grouped_by_asset":
+            raise ValueError("RUL split strategy must be grouped_by_asset")
+    elif strategy not in {"grouped_by_asset", "chronological"}:
+        raise ValueError("continuous regression split must use grouped_by_asset or chronological")
+    seed = split.get("seed")
+    if not isinstance(seed, int) or isinstance(seed, bool) or seed < 0:
+        raise ValueError("split seed must be a non-negative integer")
+    fractions = {}
+    for name in ("train_fraction", "validation_fraction", "test_fraction"):
+        value = split.get(name)
+        if not isinstance(value, (int, float)) or isinstance(value, bool):
+            raise ValueError(f"split {name} must be numeric")
+        fraction = float(value)
+        if not math.isfinite(fraction) or not 0.0 < fraction < 1.0:
+            raise ValueError(f"split {name} must be finite and between 0 and 1")
+        fractions[name] = fraction
+    if not math.isclose(sum(fractions.values()), 1.0, rel_tol=0.0, abs_tol=1e-9):
+        raise ValueError("split fractions must sum to 1")
+
+    canonical = dict(profile)
+    canonical["profile_version"] = "0.3.0"
+    canonical["task"] = "regression"
+    canonical["target_type"] = target_type
+    canonical["feature_columns"] = list(feature_columns)
+    canonical["target_column"] = target_column
+    canonical["group_column"] = group_column
+    canonical["time_column"] = time_column
+    canonical["label_nature"] = label_nature
+    canonical["missing_values"] = "reject"
+    canonical["horizon"] = horizon
+    canonical["split"] = {
+        "strategy": strategy,
+        "seed": seed,
+        **fractions,
+    }
+
+    if target_type == "rul":
+        rul_derivation = profile.get("rul_derivation")
+        if rul_derivation not in {"derived", "provided"}:
+            raise ValueError("rul_derivation must be derived or provided")
+        tolerance = profile.get("rul_tolerance")
+        if not isinstance(tolerance, Mapping):
+            raise ValueError("RUL profile requires rul_tolerance")
+        tolerance_type = tolerance.get("type")
+        tolerance_value = tolerance.get("value")
+        if tolerance_type not in {"absolute", "relative"}:
+            raise ValueError("rul_tolerance type must be absolute or relative")
+        if (
+            isinstance(tolerance_value, bool)
+            or not isinstance(tolerance_value, (int, float))
+            or not math.isfinite(float(tolerance_value))
+            or float(tolerance_value) < 0.0
+        ):
+            raise ValueError("rul_tolerance value must be finite and non-negative")
+        if tolerance_type == "absolute" and not tolerance.get("unit"):
+            raise ValueError("absolute rul_tolerance requires unit")
+        censored_policy = profile.get("censored_policy")
+        if censored_policy not in {"exclude_with_count", "reject_file"}:
+            raise ValueError("censored_policy must be exclude_with_count or reject_file")
+        negative_policy = profile.get("negative_rul_policy")
+        if negative_policy not in {"reject_file", "drop_and_count"}:
+            raise ValueError("negative_rul_policy must be reject_file or drop_and_count")
+        canonical["rul_derivation"] = rul_derivation
+        canonical["rul_tolerance"] = dict(tolerance)
+        canonical["censored_policy"] = censored_policy
+        canonical["negative_rul_policy"] = negative_policy
+        if profile.get("rul_cap") is not None:
+            cap = profile["rul_cap"]
+            if (
+                isinstance(cap, bool)
+                or not isinstance(cap, (int, float))
+                or not math.isfinite(float(cap))
+                or float(cap) < 0.0
+            ):
+                raise ValueError("rul_cap must be finite and non-negative")
+            canonical["rul_cap"] = float(cap)
+        else:
+            canonical["rul_cap"] = None
+    return canonical
+
+
+def import_tabular_regression_csv(
+    path: Path,
+    profile: Mapping[str, object],
+) -> dict[str, object]:
+    """Validate and load a bounded tabular CSV for continuous regression or RUL."""
+    canonical = validate_regression_profile(profile)
+    try:
+        file_size = path.stat().st_size
+    except OSError as error:
+        raise OSError(f"could not inspect CSV file {path}: {error}") from error
+    if file_size > MAX_CSV_BYTES:
+        raise ValueError(f"CSV file exceeds the {MAX_CSV_BYTES}-byte limit")
+    if not path.is_file():
+        raise ValueError(f"source CSV is not a regular file: {path}")
+
+    feature_columns = canonical["feature_columns"]
+    target_column = canonical["target_column"]
+    group_column = canonical["group_column"]
+    time_column = canonical["time_column"]
+    required_columns = set(feature_columns) | {target_column, group_column, time_column}
+    for forbidden in ({time_column, group_column, target_column} if canonical["target_type"] == "rul" else set()):
+        if forbidden in feature_columns:
+            raise ValueError(
+                f"RUL feature collision is not allowed: {forbidden}"
+            )
+
+    if canonical["target_type"] == "rul" and canonical["rul_derivation"] == "derived":
+        event_column = canonical.get("event_time_column")
+        if not isinstance(event_column, str) or not event_column.strip():
+            raise ValueError("derived RUL profile requires event_time_column")
+        required_columns.add(event_column)
+    else:
+        event_column = None
+
+    rows: list[dict[str, object]] = []
+    censored_count = 0
+    negative_count = 0
+    cap_count = 0
+    try:
+        with path.open(newline="", encoding="utf-8-sig") as source:
+            reader = csv.reader(source)
+            try:
+                header = next(reader)
+            except StopIteration as error:
+                raise ValueError("CSV file is empty; a header row is required") from error
+            if not header or any(not name for name in header):
+                raise ValueError("CSV header contains an empty column name")
+            if len(set(header)) != len(header):
+                raise ValueError("CSV header contains duplicate column names")
+            missing_columns = sorted(required_columns - set(header))
+            if missing_columns:
+                raise ValueError(
+                    "CSV is missing profile columns: " + ", ".join(missing_columns)
+                )
+            indices = {column: header.index(column) for column in required_columns}
+
+            row_count = 0
+            for line_number, row in enumerate(reader, start=2):
+                if not row:
+                    continue
+                row_count += 1
+                if row_count > MAX_CSV_DATA_ROWS:
+                    raise ValueError(
+                        f"CSV exceeds the {MAX_CSV_DATA_ROWS}-row data limit"
+                    )
+                if len(row) != len(header):
+                    raise ValueError(
+                        f"CSV line {line_number} has {len(row)} fields; expected {len(header)}"
+                    )
+
+                record: dict[str, object] = {}
+                for column in feature_columns:
+                    text = row[indices[column]].strip()
+                    if not text:
+                        raise ValueError(
+                            f"CSV line {line_number} has a missing feature value for {column}"
+                        )
+                    try:
+                        value = float(text)
+                    except ValueError as error:
+                        raise ValueError(
+                            f"CSV line {line_number} has a non-numeric feature {column}"
+                        ) from error
+                    if not math.isfinite(value):
+                        raise ValueError(
+                            f"CSV line {line_number} has a non-finite feature {column}"
+                        )
+                    record[column] = value
+
+                group = row[indices[group_column]].strip()
+                time_value = row[indices[time_column]].strip()
+                if not group:
+                    raise ValueError(f"CSV line {line_number} has a missing group value")
+                if not time_value:
+                    raise ValueError(f"CSV line {line_number} has a missing time value")
+                record[group_column] = group
+                record[time_column] = time_value
+
+                if canonical["target_type"] == "rul" and canonical["rul_derivation"] == "derived":
+                    timestamp_text = time_value
+                    event_text = row[indices[event_column]].strip()
+                    if not event_text:
+                        censored_count += 1
+                        if canonical["censored_policy"] == "reject_file":
+                            raise ValueError(
+                                f"CSV line {line_number} contains censored RUL data"
+                            )
+                        continue
+                    try:
+                        timestamp_value = datetime.fromisoformat(
+                            timestamp_text.replace("Z", "+00:00")
+                        )
+                        event_value = datetime.fromisoformat(
+                            event_text.replace("Z", "+00:00")
+                        )
+                    except ValueError as error:
+                        raise ValueError(
+                            f"CSV line {line_number} has invalid RUL timestamp: {error}"
+                        ) from error
+                    delta = event_value - timestamp_value
+                    target_value = delta.total_seconds()
+                    unit = canonical["horizon"]["unit"]
+                    if unit == "minutes":
+                        target_value /= 60.0
+                    elif unit == "hours":
+                        target_value /= 3600.0
+                    elif unit == "days":
+                        target_value /= 86400.0
+                else:
+                    target_text = row[indices[target_column]].strip()
+                    if not target_text:
+                        raise ValueError(
+                            f"CSV line {line_number} has a missing target value"
+                        )
+                    try:
+                        target_value = float(target_text)
+                    except ValueError as error:
+                        raise ValueError(
+                            f"CSV line {line_number} has a non-numeric target"
+                        ) from error
+                    if not math.isfinite(target_value):
+                        raise ValueError(
+                            f"CSV line {line_number} has a non-finite target"
+                        )
+
+                if target_value < 0.0:
+                    negative_count += 1
+                    if (
+                        canonical["target_type"] == "rul"
+                        and canonical["negative_rul_policy"] == "reject_file"
+                    ):
+                        raise ValueError(
+                            f"CSV line {line_number} has negative RUL"
+                        )
+                    continue
+                if canonical["target_type"] == "rul" and canonical["rul_derivation"] == "derived":
+                    tolerance = float(canonical["rul_tolerance"]["value"])
+                    target_text = row[indices[target_column]].strip()
+                    if target_text:
+                        try:
+                            declared_target = float(target_text)
+                        except ValueError as error:
+                            raise ValueError(
+                                f"CSV line {line_number} has a non-numeric declared RUL"
+                            ) from error
+                        if abs(declared_target - target_value) > tolerance:
+                            raise ValueError(
+                                f"CSV line {line_number} has RUL inconsistent with event_time"
+                            )
+                if canonical["target_type"] == "rul" and canonical["rul_cap"] is not None:
+                    cap = float(canonical["rul_cap"])
+                    if target_value > cap:
+                        target_value = cap
+                        cap_count += 1
+
+                record[target_column] = target_value
+                rows.append(record)
+    except UnicodeDecodeError as error:
+        raise ValueError(f"CSV file is not valid UTF-8: {path}") from error
+    except csv.Error as error:
+        raise ValueError(f"invalid CSV syntax in {path}: {error}") from error
+    except OSError as error:
+        raise OSError(f"could not read CSV file {path}: {error}") from error
+
+    if not rows:
+        raise ValueError("CSV contains no usable data rows")
+    return {
+        "contract_version": "0.3.0",
+        "dataset_type": "tabular_training",
+        "profile": canonical,
+        "rows": rows,
+        "row_count": len(rows),
+        "validation": {
+            "rejected_count": negative_count + censored_count,
+            "censored_count": censored_count,
+            "negative_count": negative_count,
+            "cap_count": cap_count,
+        },
+    }
+
+
 def import_tabular_training_csv(
     path: Path,
     profile: Mapping[str, object],
 ) -> dict[str, object]:
     """Validate and load a bounded tabular CSV for supervised classification."""
+    if not isinstance(profile, Mapping):
+        raise ValueError("tabular training profile must be a mapping")
+    task = profile.get("task")
+    if task == "regression":
+        return import_tabular_regression_csv(path, profile)
     canonical = validate_tabular_training_profile(profile)
     try:
         file_size = path.stat().st_size
