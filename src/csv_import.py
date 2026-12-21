@@ -210,6 +210,9 @@ def validate_regression_profile(profile: Mapping[str, object]) -> dict[str, obje
             raise ValueError(
                 "generic continuous regression horizon must be not_applicable"
             )
+        target_unit = profile.get("target_unit")
+        if not isinstance(target_unit, str) or not target_unit.strip():
+            raise ValueError("continuous regression profile requires target_unit")
         horizon = "not_applicable"
     else:
         if not isinstance(horizon, Mapping):
@@ -217,6 +220,7 @@ def validate_regression_profile(profile: Mapping[str, object]) -> dict[str, obje
         if not horizon.get("unit") or not horizon.get("event"):
             raise ValueError("RUL horizon requires unit and event")
         horizon = dict(horizon)
+        target_unit = str(horizon["unit"])
 
     split = profile.get("split")
     if not isinstance(split, Mapping):
@@ -251,6 +255,7 @@ def validate_regression_profile(profile: Mapping[str, object]) -> dict[str, obje
     canonical["group_column"] = group_column
     canonical["time_column"] = time_column
     canonical["label_nature"] = label_nature
+    canonical["target_unit"] = target_unit
     canonical["missing_values"] = "reject"
     canonical["horizon"] = horizon
     canonical["split"] = {
@@ -260,6 +265,10 @@ def validate_regression_profile(profile: Mapping[str, object]) -> dict[str, obje
     }
 
     if target_type == "rul":
+        canonical["rul_horizon_bins"] = _canonicalize_rul_horizon_bins(
+            profile.get("rul_horizon_bins"),
+            target_unit,
+        )
         rul_derivation = profile.get("rul_derivation")
         if rul_derivation not in {"derived", "provided"}:
             raise ValueError("rul_derivation must be derived or provided")
@@ -268,8 +277,8 @@ def validate_regression_profile(profile: Mapping[str, object]) -> dict[str, obje
             raise ValueError("RUL profile requires rul_tolerance")
         tolerance_type = tolerance.get("type")
         tolerance_value = tolerance.get("value")
-        if tolerance_type not in {"absolute", "relative"}:
-            raise ValueError("rul_tolerance type must be absolute or relative")
+        if tolerance_type != "absolute":
+            raise ValueError("rul_tolerance type must be absolute")
         if (
             isinstance(tolerance_value, bool)
             or not isinstance(tolerance_value, (int, float))
@@ -277,8 +286,8 @@ def validate_regression_profile(profile: Mapping[str, object]) -> dict[str, obje
             or float(tolerance_value) < 0.0
         ):
             raise ValueError("rul_tolerance value must be finite and non-negative")
-        if tolerance_type == "absolute" and not tolerance.get("unit"):
-            raise ValueError("absolute rul_tolerance requires unit")
+        if tolerance.get("unit") != target_unit:
+            raise ValueError("absolute rul_tolerance unit must match the target unit")
         censored_policy = profile.get("censored_policy")
         if censored_policy not in {"exclude_with_count", "reject_file"}:
             raise ValueError("censored_policy must be exclude_with_count or reject_file")
@@ -301,7 +310,74 @@ def validate_regression_profile(profile: Mapping[str, object]) -> dict[str, obje
             canonical["rul_cap"] = float(cap)
         else:
             canonical["rul_cap"] = None
+    elif profile.get("rul_horizon_bins"):
+        raise ValueError("rul_horizon_bins can only be used for RUL profiles")
     return canonical
+
+
+def _canonicalize_rul_horizon_bins(
+    value: object,
+    unit: str,
+) -> list[dict[str, object]]:
+    if value is None or value == []:
+        return [{"lower": 0.0, "upper": None, "unit": unit}]
+    if not isinstance(value, list):
+        raise ValueError("rul_horizon_bins must be a list")
+
+    bins: list[dict[str, object]] = []
+    expected_lower = 0.0
+    for index, item in enumerate(value):
+        if not isinstance(item, Mapping):
+            raise ValueError(f"RUL horizon bin {index + 1} must be an object")
+        lower = item.get("lower")
+        upper = item.get("upper")
+        bin_unit = item.get("unit")
+        if (
+            isinstance(lower, bool)
+            or not isinstance(lower, (int, float))
+            or not math.isfinite(float(lower))
+            or float(lower) < 0.0
+        ):
+            raise ValueError(f"RUL horizon bin {index + 1} lower must be finite and non-negative")
+        lower_value = float(lower)
+        if not math.isclose(lower_value, expected_lower, rel_tol=0.0, abs_tol=1e-9):
+            raise ValueError("RUL horizon bins must be ordered, contiguous, and start at zero")
+        if upper is None:
+            upper_value = None
+        elif (
+            isinstance(upper, bool)
+            or not isinstance(upper, (int, float))
+            or not math.isfinite(float(upper))
+            or float(upper) <= lower_value
+        ):
+            raise ValueError(
+                f"RUL horizon bin {index + 1} upper must exceed lower or be null"
+            )
+        else:
+            upper_value = float(upper)
+        if bin_unit != unit:
+            raise ValueError(f"RUL horizon bin {index + 1} unit must match the RUL unit")
+        if upper_value is None and index != len(value) - 1:
+            raise ValueError("an unbounded RUL horizon bin must be last")
+        bins.append(
+            {
+                "lower": lower_value,
+                "upper": upper_value,
+                "unit": unit,
+            }
+        )
+        if upper_value is not None:
+            expected_lower = upper_value
+
+    if bins[-1]["upper"] is not None:
+        bins.append(
+            {
+                "lower": bins[-1]["upper"],
+                "upper": None,
+                "unit": unit,
+            }
+        )
+    return bins
 
 
 def import_tabular_regression_csv(
@@ -334,6 +410,12 @@ def import_tabular_regression_csv(
         event_column = canonical.get("event_time_column")
         if not isinstance(event_column, str) or not event_column.strip():
             raise ValueError("derived RUL profile requires event_time_column")
+        if event_column in set(feature_columns) | {
+            target_column,
+            group_column,
+            time_column,
+        }:
+            raise ValueError("event_time_column must be distinct from features, target, asset and time")
         required_columns.add(event_column)
     else:
         event_column = None
@@ -475,6 +557,7 @@ def import_tabular_regression_csv(
                             )
                 if canonical["target_type"] == "rul" and canonical["rul_cap"] is not None:
                     cap = float(canonical["rul_cap"])
+                    record["rul_original_target"] = target_value
                     if target_value > cap:
                         target_value = cap
                         cap_count += 1

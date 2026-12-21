@@ -21,6 +21,7 @@ window.MaintoraApi = (() => {
         `/api/artifacts?scenario_id=${encodeURIComponent(scenarioId)}&task=${encodeURIComponent(task)}`,
       ),
     getActiveArtifacts: () => requestJson("/api/active-artifacts"),
+    getRegressionRuns: () => requestJson("/api/regression-runs"),
     getConfig: () => requestJson("/api/config"),
     trainTabular: (datasetId, scenarioId) =>
       requestJson("/api/train/tabular", {
@@ -41,12 +42,29 @@ window.MaintoraApi = (() => {
           model_name: modelName,
         }),
       }),
+    evaluateRegressionTest: (runId, confirmed) =>
+      requestJson("/api/evaluate/regression-test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ run_id: runId, confirm: confirmed }),
+      }),
     activateArtifact: (artifactId, scenarioId, task, targetType, reason) =>
       requestJson("/api/artifacts/activate", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           artifact_id: artifactId,
+          scenario_id: scenarioId,
+          task,
+          target_type: targetType,
+          reason,
+        }),
+      }),
+    rollbackArtifact: (scenarioId, task, targetType, reason) =>
+      requestJson("/api/artifacts/rollback", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
           scenario_id: scenarioId,
           task,
           target_type: targetType,

@@ -48,7 +48,7 @@ h3 { font-size: 1rem; }
 .validation ul { margin: 8px 0 0; padding-left: 1.25rem; }
 label { display: block; margin: 20px 0 8px; font-size: .84rem; color: #c9d4e4; }
 label output { float: right; color: #fff; font-weight: 700; }
-input, select, button {
+input, select, textarea, button {
   font: inherit;
   color: #e7edf5;
   background: #222b38;
@@ -56,7 +56,7 @@ input, select, button {
   border-radius: 7px;
   padding: 9px 12px;
 }
-input[type="search"], select, #play { width: 100%; }
+input[type="search"], select, textarea, #play { width: 100%; }
 input[type="range"] { width: 100%; padding: 0; accent-color: #4da3ff; }
 button { cursor: pointer; }
 button:hover:enabled { border-color: #4da3ff; }
@@ -93,6 +93,21 @@ button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-v
 .record { padding: 10px 12px; overflow-wrap: anywhere; }
 .record strong, .record span { display: block; }
 .record span { color: #aebbd0; font-size: .82rem; margin-top: 4px; }
+.record details { margin-top: 8px; padding: 8px; }
+.record details p { white-space: pre-wrap; overflow-wrap: anywhere; }
+.status-badge {
+  display: inline-block !important;
+  width: fit-content;
+  margin-top: 8px !important;
+  padding: 3px 8px;
+  border: 1px solid #3b6858;
+  border-radius: 999px;
+  background: #193329;
+  color: #b7ead0 !important;
+  font-size: .75rem !important;
+}
+.status-badge-warning { border-color: #9e7934; background: #3a301d; color: #f3d9a1 !important; }
+.status-badge-error { border-color: #bd4d55; background: #3b2226; color: #ffdadd !important; }
 .asset-summary { padding: 14px; background: #151a22; border: 1px solid #303b49; border-radius: 10px; }
 .asset-summary h3 { margin: 0 0 8px; }
 .signal-explorer { display: grid; grid-template-columns: minmax(190px, 280px) minmax(0, 1fr); gap: 16px; }

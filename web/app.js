@@ -4,6 +4,80 @@ const translations = {
   it: {
     language: "Lingua", scenario: "Scenario", historical: "Storico", simulated: "Simulato",
     maintenanceView: "Manutenzione", dataModelsView: "Dati e modelli",
+    regressionTestHeading: "Valutazione finale",
+    regressionRunSelect: "Esperimento di regressione",
+    evaluateRegressionTest: "Valuta sul test (una sola volta)",
+    confirmRegressionTest: "Confermi la valutazione finale sul test? Non sarà possibile riutilizzare questo test.",
+    regressionTestConsumed: "Test finale già valutato",
+    regressionTestPending: "test finale non valutato",
+    activeArtifact: "Attivo",
+    rollbackArtifact: "Ripristina artefatto precedente",
+    confirmActivation: (scenario, task, targetType, previous, next, reason) =>
+      `Confermi l'attivazione per ${scenario} (${task}/${targetType})?\n` +
+      `Artefatto sostituito: ${previous}\nNuovo artefatto: ${next}\nMotivo: ${reason}`,
+    confirmRollback: (scenario, task, targetType, active, reason) =>
+      `Confermi il rollback per ${scenario} (${task}/${targetType})?\n` +
+      `Artefatto sostituito: ${active}\nSarà ripristinato il precedente artefatto compatibile dalla cronologia.\nMotivo: ${reason}`,
+    activeModelsHeading: "Modelli attivi nello scenario",
+    activeModelsDescription: "Lo stato è riferito all'artefatto attivo per ogni task e tipo target.",
+    noActiveModel: "Nessun modello attivo",
+    artifactPrefix: "Artefatto",
+    manifestDetails: "Dettagli tecnici",
+    manifestVersion: "Versione manifest",
+    modelVersion: "Versione motore",
+    serializerVersion: "Formato serializzazione",
+    features: "Feature",
+    targetColumn: "Target",
+    split: "Split",
+    metrics: "Metriche",
+    labelNature: "Provenienza / natura etichetta",
+    limits: "Limiti dichiarati",
+    horizonBins: "Fasce orizzonte RUL",
+    horizonCoverage: "Copertura per fascia",
+    validationMetrics: "Metriche validation",
+    checksum: "SHA-256",
+    targetUnit: "Unità target",
+    horizon: "Orizzonte",
+    rulCap: "Cap RUL",
+    activeManifestUnavailable: "Manifest dell'artefatto attivo non disponibile.",
+    activeArtifactError: (message) => `Impossibile caricare lo stato dei modelli: ${message}`,
+    badgeRulIndependent: "RUL con test indipendente eseguito",
+    badgeRulUnvalidated: "RUL non validata",
+    badgeRulProvided: "RUL dichiarata, non verificata",
+    badgeRulUnavailable: "RUL non disponibile o non verificata",
+    badgeNumeric: "Stima numerica",
+    badgeSynthetic: "Dati sintetici",
+    badgeProxy: "Etichetta proxy",
+    syntheticDisclaimer: "Non costituisce validazione industriale",
+    batchHeading: "Inferenza batch",
+    batchCsvFile: "CSV con le sole colonne feature",
+    batchScenario: "Scenario",
+    runBatch: "Esegui inferenza batch",
+    batchRunning: "Inferenza batch in corso…",
+    batchMissingInput: "Seleziona un CSV e specifica lo scenario.",
+    batchSuccess: (rows, scenario, task, model, unit, status, artifact) =>
+      `Inferenza completata: ${rows} righe, scenario ${scenario}, task ${task}, modello ${model}, ` +
+      `unità ${unit}, stato ${status}, artefatto ${artifact}.`,
+    batchFailure: (message) => `Inferenza non riuscita: ${message}`,
+    batchPreviewNote: (shown, total) =>
+      `Anteprima di ${shown} righe su ${total}; il CSV scaricabile contiene tutti i risultati.`,
+    batchTargetUnavailable:
+      "Il target non è presente nello scenario o nel CSV: i risultati sono stime del modello, non valori osservati.",
+    batchRow: (row) => `Riga ${row}`,
+    batchValue: "Valore previsto",
+    batchUnit: "Unità",
+    batchStatus: "Stato",
+    batchModel: "Modello",
+    batchArtifact: "Artefatto",
+    rulBatchHeading: "Inferenza batch RUL",
+    rulBatchCsvFile: "CSV con le sole colonne feature",
+    rulBatchScenario: "Scenario",
+    runRulBatch: "Esegui inferenza batch RUL",
+    rulHorizonBinsLabel: "Fasce orizzonte RUL (JSON, facoltative)",
+    rulHorizonBinsDescription:
+      "Intervalli [lower, upper), ordinati e contigui da zero; upper null indica +infinito. La fascia finale non specificata viene aggiunta automaticamente.",
+    rulHorizonBinsJsonError: "Inserisci un array JSON valido per le fasce RUL.",
+    downloadBatchResults: "Scarica risultati CSV",
     temporalCsvImport: "Importa CSV di osservazioni",
     temporalCsvDescription: "Questo flusso importa osservazioni temporali per la consultazione. Non esegue training; i CSV tabellari di training richiedono un profilo distinto.",
     csvFile: "File CSV", scenarioId: "ID scenario", scenarioName: "Nome scenario",
@@ -130,6 +204,80 @@ const translations = {
   en: {
     language: "Language", scenario: "Scenario", historical: "Historical", simulated: "Simulated",
     maintenanceView: "Maintenance", dataModelsView: "Data and models",
+    regressionTestHeading: "Final evaluation",
+    regressionRunSelect: "Regression experiment",
+    evaluateRegressionTest: "Evaluate on test (once)",
+    confirmRegressionTest: "Evaluate the final test set now? It cannot be reused afterward.",
+    regressionTestConsumed: "Final test already evaluated",
+    regressionTestPending: "final test not evaluated",
+    activeArtifact: "Active",
+    rollbackArtifact: "Restore previous artifact",
+    confirmActivation: (scenario, task, targetType, previous, next, reason) =>
+      `Activate for ${scenario} (${task}/${targetType})?\n` +
+      `Artifact being replaced: ${previous}\nNew artifact: ${next}\nReason: ${reason}`,
+    confirmRollback: (scenario, task, targetType, active, reason) =>
+      `Confirm rollback for ${scenario} (${task}/${targetType})?\n` +
+      `Artifact being replaced: ${active}\nThe previous compatible artifact from history will be restored.\nReason: ${reason}`,
+    activeModelsHeading: "Active models in this scenario",
+    activeModelsDescription: "Status is shown per active artifact, task, and target type.",
+    noActiveModel: "No active model",
+    artifactPrefix: "Artifact",
+    manifestDetails: "Technical details",
+    manifestVersion: "Manifest version",
+    modelVersion: "Engine version",
+    serializerVersion: "Serialization format",
+    features: "Features",
+    targetColumn: "Target",
+    split: "Split",
+    metrics: "Metrics",
+    labelNature: "Provenance / label nature",
+    limits: "Declared limits",
+    horizonBins: "RUL horizon bins",
+    horizonCoverage: "Coverage by bin",
+    validationMetrics: "Validation metrics",
+    checksum: "SHA-256",
+    targetUnit: "Target unit",
+    horizon: "Horizon",
+    rulCap: "RUL cap",
+    activeManifestUnavailable: "The active artifact manifest is unavailable.",
+    activeArtifactError: (message) => `Unable to load model status: ${message}`,
+    badgeRulIndependent: "RUL with independent test completed",
+    badgeRulUnvalidated: "Unvalidated RUL",
+    badgeRulProvided: "Declared RUL, not verified",
+    badgeRulUnavailable: "RUL unavailable or unverified",
+    badgeNumeric: "Numeric estimate",
+    badgeSynthetic: "Synthetic data",
+    badgeProxy: "Proxy label",
+    syntheticDisclaimer: "Does not constitute industrial validation",
+    batchHeading: "Batch inference",
+    batchCsvFile: "CSV with feature columns only",
+    batchScenario: "Scenario",
+    runBatch: "Run batch inference",
+    batchRunning: "Batch inference in progress…",
+    batchMissingInput: "Select a CSV and specify the scenario.",
+    batchSuccess: (rows, scenario, task, model, unit, status, artifact) =>
+      `Inference complete: ${rows} rows, scenario ${scenario}, task ${task}, model ${model}, ` +
+      `unit ${unit}, status ${status}, artifact ${artifact}.`,
+    batchFailure: (message) => `Inference failed: ${message}`,
+    batchPreviewNote: (shown, total) =>
+      `Previewing ${shown} of ${total} rows; the downloadable CSV contains all results.`,
+    batchTargetUnavailable:
+      "The target is not present in the scenario or CSV: results are model estimates, not observed values.",
+    batchRow: (row) => `Row ${row}`,
+    batchValue: "Predicted value",
+    batchUnit: "Unit",
+    batchStatus: "Status",
+    batchModel: "Model",
+    batchArtifact: "Artifact",
+    rulBatchHeading: "RUL batch inference",
+    rulBatchCsvFile: "CSV with feature columns only",
+    rulBatchScenario: "Scenario",
+    runRulBatch: "Run RUL batch inference",
+    rulHorizonBinsLabel: "RUL horizon bins (optional JSON)",
+    rulHorizonBinsDescription:
+      "Intervals [lower, upper), ordered and contiguous from zero; null upper means +infinity. A missing final interval is added automatically.",
+    rulHorizonBinsJsonError: "Enter a valid JSON array for RUL horizon bins.",
+    downloadBatchResults: "Download CSV results",
     temporalCsvImport: "Import observation CSV",
     temporalCsvDescription: "This flow imports time-series observations for review. It does not train models; tabular training CSVs require a separate profile.",
     csvFile: "CSV file", scenarioId: "Scenario ID", scenarioName: "Scenario name",
@@ -253,6 +401,80 @@ const translations = {
   zh: {
     language: "语言", scenario: "场景", historical: "历史", simulated: "模拟",
     maintenanceView: "维护", dataModelsView: "数据与模型",
+    regressionTestHeading: "最终评估",
+    regressionRunSelect: "回归实验",
+    evaluateRegressionTest: "在测试集上评估（仅一次）",
+    confirmRegressionTest: "现在进行最终测试集评估吗？此后不能再次使用该测试集。",
+    regressionTestConsumed: "最终测试已评估",
+    regressionTestPending: "最终测试未评估",
+    activeArtifact: "已启用",
+    rollbackArtifact: "恢复先前模型",
+    confirmActivation: (scenario, task, targetType, previous, next, reason) =>
+      `为 ${scenario}（${task}/${targetType}）启用模型吗？\n` +
+      `将替换：${previous}\n新模型：${next}\n原因：${reason}`,
+    confirmRollback: (scenario, task, targetType, active, reason) =>
+      `确认回滚 ${scenario}（${task}/${targetType}）吗？\n` +
+      `将替换：${active}\n将从历史记录恢复先前兼容的模型。\n原因：${reason}`,
+    activeModelsHeading: "此场景中的活动模型",
+    activeModelsDescription: "按活动模型、任务和目标类型显示状态。",
+    noActiveModel: "没有活动模型",
+    artifactPrefix: "模型",
+    manifestDetails: "技术详情",
+    manifestVersion: "清单版本",
+    modelVersion: "引擎版本",
+    serializerVersion: "序列化格式",
+    features: "特征",
+    targetColumn: "目标",
+    split: "数据划分",
+    metrics: "指标",
+    labelNature: "来源 / 标签性质",
+    limits: "声明的限制",
+    horizonBins: "RUL 时间范围分箱",
+    horizonCoverage: "分箱覆盖率",
+    validationMetrics: "验证指标",
+    checksum: "SHA-256",
+    targetUnit: "目标单位",
+    horizon: "时间范围",
+    rulCap: "RUL 上限",
+    activeManifestUnavailable: "活动模型的清单不可用。",
+    activeArtifactError: (message) => `无法加载模型状态：${message}`,
+    badgeRulIndependent: "已完成独立测试的 RUL",
+    badgeRulUnvalidated: "未经验证的 RUL",
+    badgeRulProvided: "已声明的 RUL，未经核实",
+    badgeRulUnavailable: "RUL 不可用或未经核实",
+    badgeNumeric: "数值估计",
+    badgeSynthetic: "合成数据",
+    badgeProxy: "代理标签",
+    syntheticDisclaimer: "不构成工业验证",
+    batchHeading: "批量推理",
+    batchCsvFile: "仅包含特征列的 CSV",
+    batchScenario: "场景",
+    runBatch: "运行批量推理",
+    batchRunning: "正在进行批量推理…",
+    batchMissingInput: "请选择 CSV 并指定场景。",
+    batchSuccess: (rows, scenario, task, model, unit, status, artifact) =>
+      `推理完成：${rows} 行，场景 ${scenario}，任务 ${task}，模型 ${model}，` +
+      `单位 ${unit}，状态 ${status}，模型 ${artifact}。`,
+    batchFailure: (message) => `推理失败：${message}`,
+    batchPreviewNote: (shown, total) =>
+      `显示 ${total} 行中的 ${shown} 行预览；可下载 CSV 包含全部结果。`,
+    batchTargetUnavailable:
+      "场景或 CSV 中不包含目标值：结果是模型估计值，而非观测值。",
+    batchRow: (row) => `第 ${row} 行`,
+    batchValue: "预测值",
+    batchUnit: "单位",
+    batchStatus: "状态",
+    batchModel: "模型",
+    batchArtifact: "模型",
+    rulBatchHeading: "RUL 批量推理",
+    rulBatchCsvFile: "仅包含特征列的 CSV",
+    rulBatchScenario: "场景",
+    runRulBatch: "运行 RUL 批量推理",
+    rulHorizonBinsLabel: "RUL 时间范围分箱（可选 JSON）",
+    rulHorizonBinsDescription:
+      "区间采用 [lower, upper)，从零开始按顺序连续排列；upper 为 null 表示正无穷。未指定的末尾区间会自动添加。",
+    rulHorizonBinsJsonError: "请输入有效的 RUL 分箱 JSON 数组。",
+    downloadBatchResults: "下载 CSV 结果",
     temporalCsvImport: "导入观测 CSV",
     temporalCsvDescription: "此流程导入用于查看的时序观测数据，不执行模型训练；表格训练 CSV 需要单独的数据配置。",
     csvFile: "CSV 文件", scenarioId: "场景 ID", scenarioName: "场景名称",
@@ -383,6 +605,8 @@ let position = 0;
 let timer = null;
 let scenarioRequest = 0;
 let workspaceRootText = null;
+let activeArtifactCatalog = { active: {} };
+let artifactCatalogEntries = [];
 let csvImportStatus = null;
 let tabularCsvImportStatus = null;
 let scoresByModelAndAsset = new Map();
@@ -1081,6 +1305,8 @@ function setScenarioLoading(loading) {
     $("scenario-origin").textContent = "";
     $("scenario-limitations").hidden = true;
     $("validation-summary").hidden = true;
+    $("active-models-status").textContent = "";
+    $("active-models-list").replaceChildren();
     $("asset-list").replaceChildren();
     $("scenario-results").replaceChildren();
     $("scenario-alerts").replaceChildren();
@@ -1109,6 +1335,8 @@ async function loadScenario(scenarioId) {
       throw new Error("Invalid scenario contract received from server.");
     }
     data = loaded;
+    $("batch-scenario-id").value = scenarioId;
+    $("batch-rul-scenario-id").value = scenarioId;
     position = 0;
     scoresByModelAndAsset = new Map();
     resultsById = new Map();
@@ -1144,6 +1372,10 @@ async function loadScenario(scenarioId) {
     populateScenarioControls(options);
     $("error").hidden = true;
     render();
+    refreshActiveScenarioArtifacts(scenarioId).catch((error) => {
+      $("active-models-status").textContent =
+        t().activeArtifactError(error.message);
+    });
   } catch (error) {
     if (request !== scenarioRequest) return;
     $("error").hidden = false;
@@ -1254,30 +1486,266 @@ async function refreshTabularDatasets() {
 
 async function refreshArtifacts() {
   const scenarioId = $("activation-scenario-id").value.trim();
-  const artifacts = await window.MaintoraApi.getArtifacts(
-    scenarioId,
-    "classification",
-  );
+  const [classificationArtifacts, regressionArtifacts, activeCatalog] =
+    await Promise.all([
+      window.MaintoraApi.getArtifacts(scenarioId, "classification"),
+      window.MaintoraApi.getArtifacts(scenarioId, "regression"),
+      window.MaintoraApi.getActiveArtifacts(),
+    ]);
+  activeArtifactCatalog = activeCatalog;
+  const artifactsById = new Map();
+  for (const [task, entries] of [
+    ["classification", classificationArtifacts],
+    ["regression", regressionArtifacts],
+  ]) {
+    for (const artifact of entries) {
+      if (artifact.task && artifact.task !== task) continue;
+      artifactsById.set(artifact.artifact_id, artifact);
+    }
+  }
+  const artifacts = [...artifactsById.values()];
+  artifactCatalogEntries = artifacts;
   const select = $("activation-artifact-select");
   select.replaceChildren();
   const list = $("artifact-list");
   list.replaceChildren();
   for (const artifact of artifacts) {
+    const task = artifact.task || "classification";
+    const targetType = artifact.target_type ||
+      (task === "classification" ? "binary_classification" : "continuous_generic");
     const option = document.createElement("option");
     option.value = artifact.artifact_id;
-    option.dataset.targetType =
-      artifact.target_type || "binary_classification";
-    option.dataset.task = artifact.task || "classification";
-    option.textContent = `${artifact.artifact_id}${artifact.compatible ? "" : " (non compatibile)"}`;
+    option.dataset.targetType = targetType;
+    option.dataset.task = task;
+    const activeReference = getActiveArtifactReference(scenarioId, task, targetType);
+    const isActive = activeReference?.artifact_id === artifact.artifact_id;
+    option.textContent =
+      `${artifact.artifact_id} (${task}/${targetType})` +
+      `${isActive ? ` — ${t().activeArtifact}` : ""}` +
+      `${artifact.compatible ? "" : " (non compatibile)"}`;
     option.disabled = !artifact.compatible;
     select.append(option);
     const record = document.createElement("p");
     record.textContent = artifact.compatible
-      ? `${artifact.artifact_id}: ${artifact.model}, ${artifact.validation_status}`
+      ? `${task}/${targetType} — ${describeArtifactForChange(artifact.artifact_id, artifact)}` +
+        `${isActive ? ` — ${t().activeArtifact}` : ""}`
       : `${artifact.artifact_id}: non utilizzabile - ${artifact.reason}`;
     list.append(record);
   }
-  $("activate-artifact-button").disabled = select.options.length === 0;
+  $("activate-artifact-button").disabled =
+    !Array.from(select.options).some((option) => !option.disabled);
+  updateRollbackButton();
+}
+
+function describeArtifactForChange(artifactId, artifact) {
+  if (!artifact) return artifactId;
+  const details = [
+    artifact.model,
+    `labels=${artifact.label_nature}`,
+    `validation=${artifact.validation_status}`,
+    typeof artifact.model_sha256 === "string"
+      ? `${t().checksum} ${artifact.model_sha256}`
+      : null,
+  ];
+  const validationMetrics = artifact.metrics?.validation;
+  if (validationMetrics && typeof validationMetrics === "object") {
+    const metricSummary = Object.entries(validationMetrics)
+      .filter(([, value]) => typeof value === "number" && Number.isFinite(value))
+      .map(([name, value]) => `${name}=${value.toFixed(3)}`)
+      .join(", ");
+    if (metricSummary) {
+      details.push(`${t().validationMetrics}: ${metricSummary}`);
+    }
+  }
+  if (artifact.target_unit) {
+    details.push(`${t().targetUnit}: ${artifact.target_unit}`);
+  }
+  const horizon = artifact.horizon_definition;
+  if (horizon && typeof horizon === "object") {
+    details.push(
+      `${t().horizon}: ${horizon.horizon} ${horizon.unit} · ${horizon.event}`,
+    );
+  }
+  if (artifact.rul_cap !== null && artifact.rul_cap !== undefined) {
+    details.push(`${t().rulCap}: ${artifact.rul_cap}`);
+  }
+  return `${artifactId} (${details.filter(Boolean).join("; ")})`;
+}
+
+async function refreshActiveScenarioArtifacts(scenarioId) {
+  const listElement = $("active-models-list");
+  const status = $("active-models-status");
+  listElement.replaceChildren();
+  const catalog = await window.MaintoraApi.getActiveArtifacts();
+  activeArtifactCatalog = catalog;
+  const references = Object.values(catalog.active ?? {}).filter(
+    (reference) => reference.scenario_id === scenarioId,
+  );
+  if (references.length === 0) {
+    status.textContent = t().noActiveModel;
+    return;
+  }
+  const artifactsByTask = new Map(
+    await Promise.all(
+      [...new Set(references.map((reference) => reference.task))].map(
+        async (task) => [
+          task,
+          await window.MaintoraApi.getArtifacts(scenarioId, task),
+        ],
+      ),
+    ),
+  );
+  for (const reference of references) {
+    const artifact = (artifactsByTask.get(reference.task) ?? []).find(
+      (item) => item.artifact_id === reference.artifact_id,
+    );
+    const card = document.createElement("article");
+    card.className = "record";
+    const heading = document.createElement("strong");
+    heading.textContent =
+      `${reference.task} / ${reference.target_type} — ` +
+      `${artifact?.model ?? reference.artifact_id}`;
+    card.append(heading);
+    if (!artifact || !artifact.compatible) {
+      const error = document.createElement("span");
+      error.className = "status-badge status-badge-error";
+      error.textContent =
+        artifact?.reason ?? t().activeManifestUnavailable;
+      card.append(error);
+      listElement.append(card);
+      continue;
+    }
+    for (const badgeText of artifactStatusBadges(artifact, reference)) {
+      const badge = document.createElement("span");
+      badge.className = "status-badge";
+      badge.textContent = badgeText;
+      card.append(badge);
+    }
+    const details = document.createElement("span");
+    const horizon = artifact.horizon_definition;
+    const horizonText =
+      horizon && typeof horizon === "object"
+        ? ` · ${horizon.horizon} ${horizon.unit} · ${horizon.event}`
+        : "";
+    details.textContent =
+      `${t().artifactPrefix} ${reference.artifact_id} · ${artifact.validation_status}` +
+      `${artifact.target_unit ? ` · ${artifact.target_unit}` : ""}${horizonText}`;
+    card.append(details);
+    const manifestDetails = document.createElement("details");
+    const manifestSummary = document.createElement("summary");
+    manifestSummary.textContent = t().manifestDetails;
+    manifestDetails.append(manifestSummary);
+    const manifestLimits = {
+      rul_derivation: artifact.rul_derivation,
+      rul_cap: artifact.rul_cap,
+      rul_tolerance: artifact.rul_tolerance,
+      rul_counts: artifact.rul_counts,
+      censored_policy: artifact.censored_policy,
+      negative_rul_policy: artifact.negative_rul_policy,
+    };
+    const manifestEntries = [
+      [t().scenario, artifact.scenario_id],
+      ["task / target_type", `${artifact.task} / ${artifact.target_type}`],
+      [t().manifestVersion, artifact.manifest_version],
+      [t().modelVersion, artifact.engine_version],
+      [
+        t().serializerVersion,
+        `${artifact.serialization_format ?? "—"} / ${artifact.serializer_version ?? "—"}`,
+      ],
+      [t().features, artifact.feature_columns],
+      [
+        t().targetColumn,
+        artifact.target_unit
+          ? `${artifact.target_column} (${artifact.target_unit})`
+          : artifact.target_column,
+      ],
+      [t().horizon, artifact.horizon_definition],
+      [t().labelNature, artifact.label_nature],
+      [t().split, artifact.split],
+      [t().metrics, artifact.metrics],
+      [t().horizonBins, artifact.rul_horizon_bins],
+      [t().horizonCoverage, artifact.rul_horizon_coverage],
+      [t().limits, manifestLimits],
+      [t().checksum, artifact.model_sha256],
+    ];
+    for (const [label, value] of manifestEntries) {
+      const line = document.createElement("p");
+      line.className = "muted";
+      const displayValue =
+        value === undefined || value === null
+          ? "—"
+          : typeof value === "object"
+            ? JSON.stringify(value, null, 2)
+            : value;
+      line.textContent = `${label}: ${displayValue}`;
+      manifestDetails.append(line);
+    }
+    card.append(manifestDetails);
+    if (artifact.label_nature === "synthetic") {
+      const disclaimer = document.createElement("span");
+      disclaimer.className = "status-badge status-badge-warning";
+      disclaimer.textContent = t().syntheticDisclaimer;
+      card.append(disclaimer);
+    }
+    listElement.append(card);
+  }
+  status.textContent = "";
+}
+
+function artifactStatusBadges(artifact, reference) {
+  const badges = [];
+  if (reference.task === "regression" && reference.target_type === "rul") {
+    const horizon = artifact.horizon_definition;
+    const tolerance = artifact.rul_tolerance;
+    const complete =
+      typeof artifact.time_unit === "string" &&
+      typeof artifact.target_unit === "string" &&
+      horizon &&
+      typeof horizon === "object" &&
+      ["horizon", "unit", "event"].every(
+        (key) => typeof horizon[key] === "string" && horizon[key],
+      ) &&
+      tolerance &&
+      typeof tolerance === "object" &&
+      ["absolute", "relative"].includes(tolerance.type) &&
+      typeof artifact.rul_derivation === "string";
+    if (!complete) badges.push(t().badgeRulUnavailable);
+    else if (artifact.rul_derivation === "provided") badges.push(t().badgeRulProvided);
+    else if (
+      ["independent_test", "observed_validation"].includes(artifact.validation_status)
+    ) {
+      badges.push(t().badgeRulIndependent);
+    } else badges.push(t().badgeRulUnvalidated);
+  } else if (reference.target_type === "continuous_generic") {
+    badges.push(t().badgeNumeric);
+  } else if (artifact.validation_status) {
+    badges.push(String(artifact.validation_status));
+  }
+  if (artifact.label_nature === "synthetic") badges.push(t().badgeSynthetic);
+  if (artifact.label_nature === "proxy") badges.push(t().badgeProxy);
+  return badges;
+}
+
+function getActiveArtifactReference(scenarioId, task, targetType) {
+  const active = activeArtifactCatalog.active ?? {};
+  return active[`${scenarioId}/${task}/${targetType}`] ??
+    (task === "classification" && targetType === "binary_classification"
+      ? active[`${scenarioId}/${task}`]
+      : null);
+}
+
+function updateRollbackButton() {
+  const selected = $("activation-artifact-select").selectedOptions[0];
+  if (!selected) {
+    $("rollback-artifact-button").disabled = true;
+    return;
+  }
+  const reference = getActiveArtifactReference(
+    $("activation-scenario-id").value.trim(),
+    selected.dataset.task,
+    selected.dataset.targetType,
+  );
+  $("rollback-artifact-button").disabled = !reference?.artifact_id;
 }
 
 async function trainTabularModel() {
@@ -1312,6 +1780,27 @@ async function activateTabularArtifact() {
     $("activation-status").textContent = "Artefatto, scenario e motivo sono obbligatori.";
     return;
   }
+  const activeReference = getActiveArtifactReference(
+    scenarioId,
+    task,
+    targetType,
+  );
+  const previousArtifact = artifactCatalogEntries.find(
+    (artifact) => artifact.artifact_id === activeReference?.artifact_id,
+  );
+  const nextArtifact = artifactCatalogEntries.find(
+    (artifact) => artifact.artifact_id === artifactId,
+  );
+  if (!window.confirm(t().confirmActivation(
+    scenarioId,
+    task,
+    targetType,
+    activeReference
+      ? describeArtifactForChange(activeReference.artifact_id, previousArtifact)
+      : t().noActiveModel,
+    describeArtifactForChange(artifactId, nextArtifact),
+    reason,
+  ))) return;
   try {
     const result = await window.MaintoraApi.activateArtifact(
       artifactId,
@@ -1321,32 +1810,155 @@ async function activateTabularArtifact() {
       reason,
     );
     $("activation-status").textContent =
-      `Artefatto attivo: ${result.artifact_id} per ${result.scenario_id}/classification.`;
+      `Artefatto attivo: ${result.artifact_id} per ` +
+      `${result.scenario_id}/${task}/${targetType}.`;
+    await refreshArtifacts();
   } catch (error) {
     $("activation-status").textContent = `Attivazione non riuscita: ${error.message}`;
   }
 }
 
+async function rollbackArtifact() {
+  const selected = $("activation-artifact-select").selectedOptions[0];
+  const scenarioId = $("activation-scenario-id").value.trim();
+  const task = selected?.dataset.task;
+  const targetType = selected?.dataset.targetType;
+  const reason = $("activation-reason").value.trim();
+  if (!selected || !scenarioId || !reason) {
+    $("activation-status").textContent =
+      "Seleziona un ambito attivo e inserisci il motivo del rollback.";
+    return;
+  }
+  const activeReference = getActiveArtifactReference(
+    scenarioId,
+    task,
+    targetType,
+  );
+  if (!activeReference?.artifact_id) {
+    $("activation-status").textContent =
+      "Nessun artefatto attivo disponibile per il rollback.";
+    return;
+  }
+  const activeArtifact = artifactCatalogEntries.find(
+    (artifact) => artifact.artifact_id === activeReference.artifact_id,
+  );
+  if (!window.confirm(t().confirmRollback(
+    scenarioId,
+    task,
+    targetType,
+    describeArtifactForChange(activeReference.artifact_id, activeArtifact),
+    reason,
+  ))) return;
+  try {
+    const result = await window.MaintoraApi.rollbackArtifact(
+      scenarioId,
+      task,
+      targetType,
+      reason,
+    );
+    $("activation-status").textContent =
+      `Rollback completato: ${result.artifact_id} per ` +
+      `${result.scenario_id}/${result.task}/${result.target_type}.`;
+    await refreshArtifacts();
+  } catch (error) {
+    $("activation-status").textContent = `Rollback non riuscito: ${error.message}`;
+  }
+}
+
+function renderBatchPreview(previewRows, rowCount, containerId) {
+  const container = $(containerId);
+  container.replaceChildren();
+  const note = document.createElement("p");
+  note.className = "muted";
+  note.textContent = t().batchPreviewNote(previewRows.length, rowCount);
+  container.append(note);
+  const disclaimer = document.createElement("p");
+  disclaimer.className = "status-badge status-badge-warning";
+  disclaimer.textContent = t().batchTargetUnavailable;
+  container.append(disclaimer);
+  for (const row of previewRows) {
+    appendRecord(container, t().batchRow(row.source_row), [
+      [t().batchValue, row.predicted_value],
+      [t().batchUnit, row.target_unit || "—"],
+      [t().batchStatus, row.validation_status],
+      [t().batchModel, row.model],
+      [t().batchArtifact, row.artifact_id],
+    ]);
+  }
+}
+
+function renderBatchResult(result, scenarioId, statusId, previewId, downloadId) {
+  const manifest = result.manifest;
+  $(statusId).textContent = t().batchSuccess(
+    result.row_count,
+    scenarioId,
+    manifest.task,
+    manifest.model,
+    manifest.target_unit ?? "—",
+    manifest.validation_status,
+    result.artifact_id,
+  );
+  renderBatchPreview(result.preview_rows, result.row_count, previewId);
+  const download = $(downloadId);
+  download.hidden = false;
+  download.textContent = t().downloadBatchResults;
+  download.href =
+    `/api/batch-results/${encodeURIComponent(result.artifact_id)}/${encodeURIComponent(result.batch_id)}.csv`;
+}
+
 async function runTabularBatchInference() {
   const file = $("batch-csv-file").files[0];
   const scenarioId = $("batch-scenario-id").value.trim();
-  if (!file || !scenarioId) return;
-  $("batch-status").textContent = "Inferenza batch in corso…";
+  if (!file || !scenarioId) {
+    $("batch-status").textContent = t().batchMissingInput;
+    return;
+  }
+  $("batch-status").textContent = t().batchRunning;
+  $("batch-preview").replaceChildren();
   try {
     const result = await window.MaintoraApi.runBatchInference(
       file,
       scenarioId,
       "classification",
+      "binary_classification",
     );
-    $("batch-status").textContent =
-      `Inferenza completata: ${result.row_count} righe, artefatto ${result.artifact_id}.`;
-    const download = $("batch-download");
-    download.hidden = false;
-    download.textContent = "Scarica risultati CSV";
-    download.href =
-      `/api/batch-results/${encodeURIComponent(result.artifact_id)}/${encodeURIComponent(result.batch_id)}.csv`;
+    renderBatchResult(
+      result,
+      scenarioId,
+      "batch-status",
+      "batch-preview",
+      "batch-download",
+    );
   } catch (error) {
-    $("batch-status").textContent = `Inferenza non riuscita: ${error.message}`;
+    $("batch-status").textContent = t().batchFailure(error.message);
+  }
+}
+
+async function runRulBatchInference() {
+  const file = $("batch-rul-csv-file").files[0];
+  const scenarioId = $("batch-rul-scenario-id").value.trim();
+  if (!file || !scenarioId) {
+    $("batch-rul-status").textContent = t().batchMissingInput;
+    return;
+  }
+  $("batch-rul-status").textContent = t().batchRunning;
+  $("batch-rul-preview").replaceChildren();
+  try {
+    const result = await window.MaintoraApi.runBatchInference(
+      file,
+      scenarioId,
+      "regression",
+      "rul",
+    );
+    renderBatchResult(
+      result,
+      scenarioId,
+      "batch-rul-status",
+      "batch-rul-preview",
+      "batch-rul-download",
+    );
+  } catch (error) {
+    $("batch-rul-status").textContent = t().batchFailure(error.message);
   }
 }
 
@@ -1371,6 +1983,17 @@ async function submitRulProfile(event) {
   const file = $("rul-csv-file").files[0];
   if (!file) return;
   const derivation = $("rul-derivation").value;
+  const binsText = $("rul-horizon-bins").value.trim();
+  let rulHorizonBins = [];
+  if (binsText) {
+    try {
+      rulHorizonBins = JSON.parse(binsText);
+      if (!Array.isArray(rulHorizonBins)) throw new Error("not an array");
+    } catch {
+      $("rul-profile-status").textContent = t().rulHorizonBinsJsonError;
+      return;
+    }
+  }
   const profile = {
     profile_version: "0.3.0",
     task: "regression",
@@ -1401,6 +2024,7 @@ async function submitRulProfile(event) {
     rul_cap: $("rul-cap").value === ""
       ? null
       : Number($("rul-cap").value),
+    rul_horizon_bins: rulHorizonBins,
     split: {
       strategy: "grouped_by_asset",
       seed: Number($("rul-split-seed").value),
@@ -1443,11 +2067,66 @@ async function trainRulModel() {
     );
     $("rul-training-status").textContent =
       `Training RUL completato: artefatto ${result.artifact_id}; ` +
-      `MAE test=${result.metrics.test.mae.toFixed(3)}, ` +
-      `RMSE test=${result.metrics.test.rmse.toFixed(3)}.`;
+      `MAE validation=${result.metrics.validation.mae.toFixed(3)}, ` +
+      `RMSE validation=${result.metrics.validation.rmse.toFixed(3)}.`;
+    $("activation-scenario-id").value = scenarioId;
+    $("batch-rul-scenario-id").value = scenarioId;
+    await refreshArtifacts();
+    await refreshRegressionRuns(result.run_id);
   } catch (error) {
     $("rul-training-status").textContent =
       `Training RUL non riuscito: ${error.message}`;
+  }
+}
+
+async function refreshRegressionRuns(preferredRunId = null) {
+  const runs = await window.MaintoraApi.getRegressionRuns();
+  const select = $("regression-run-select");
+  select.replaceChildren();
+  for (const run of runs) {
+    const option = document.createElement("option");
+    option.value = run.run_id;
+    option.dataset.testSetStatus = run.test_set_status;
+    option.textContent =
+      `${run.scenario_id} / ${run.target_type} / ${run.model} — ` +
+      `${run.test_set_status === "consumed" ? t().regressionTestConsumed : t().regressionTestPending}`;
+    select.append(option);
+  }
+  if (preferredRunId) select.value = preferredRunId;
+  $("evaluate-regression-test-button").disabled =
+    select.options.length === 0 ||
+    select.selectedOptions[0]?.dataset.testSetStatus !== "not_consumed";
+}
+
+async function evaluateRegressionTest() {
+  const runId = $("regression-run-select").value;
+  if (!runId || !window.confirm(t().confirmRegressionTest)) return;
+  const button = $("evaluate-regression-test-button");
+  button.disabled = true;
+  $("regression-test-status").textContent = "Valutazione finale sul test in corso…";
+  let result;
+  try {
+    result = await window.MaintoraApi.evaluateRegressionTest(runId, true);
+  } catch (error) {
+    $("regression-test-status").textContent =
+      `Valutazione finale non riuscita: ${error.message}`;
+    try {
+      await refreshRegressionRuns(runId);
+    } catch (refreshError) {
+      $("regression-test-status").textContent +=
+        ` Aggiornamento elenco non riuscito: ${refreshError.message}`;
+    }
+    return;
+  }
+  const testMetrics = result.metrics.test;
+  $("regression-test-status").textContent =
+    `Test valutato una sola volta: MAE=${testMetrics.mae.toFixed(3)}, ` +
+    `RMSE=${testMetrics.rmse.toFixed(3)}; artefatto ${result.artifact_id}.`;
+  try {
+    await refreshRegressionRuns(runId);
+  } catch (error) {
+    $("regression-test-status").textContent +=
+      ` Aggiornamento elenco non riuscito: ${error.message}`;
   }
 }
 
@@ -1574,21 +2253,49 @@ async function submitCsvImport(event) {
   }
 }
 
-$("maintenance-view-button").addEventListener("click", () => setView("maintenance"));
+$("maintenance-view-button").addEventListener("click", () => {
+  setView("maintenance");
+  refreshActiveScenarioArtifacts($("scenario-select").value).catch((error) => {
+    $("active-models-status").textContent =
+      t().activeArtifactError(error.message);
+  });
+});
 $("data-models-view-button").addEventListener("click", () => setView("data-models"));
 $("csv-import-form").addEventListener("submit", submitCsvImport);
 $("tabular-csv-import-form").addEventListener("submit", submitTabularCsvImport);
 $("rul-profile-form").addEventListener("submit", submitRulProfile);
 $("train-tabular-button").addEventListener("click", trainTabularModel);
 $("rul-training-button").addEventListener("click", trainRulModel);
+$("evaluate-regression-test-button").addEventListener("click", evaluateRegressionTest);
+$("regression-run-select").addEventListener("change", () => {
+  $("evaluate-regression-test-button").disabled =
+    $("regression-run-select").selectedOptions[0]?.dataset.testSetStatus !== "not_consumed";
+});
 $("activate-artifact-button").addEventListener("click", activateTabularArtifact);
+$("rollback-artifact-button").addEventListener("click", rollbackArtifact);
+$("activation-artifact-select").addEventListener("change", updateRollbackButton);
 $("batch-inference-button").addEventListener("click", runTabularBatchInference);
+$("batch-rul-inference-button").addEventListener("click", runRulBatchInference);
 $("activation-scenario-id").addEventListener("change", () => {
   refreshArtifacts().catch((error) => {
     $("activation-status").textContent = `Impossibile aggiornare gli artefatti: ${error.message}`;
   });
 });
-$("language").addEventListener("change", setLanguage);
+$("language").addEventListener("change", () => {
+  setLanguage();
+  refreshActiveScenarioArtifacts($("scenario-select").value).catch((error) => {
+    $("active-models-status").textContent =
+      t().activeArtifactError(error.message);
+  });
+  refreshArtifacts().catch((error) => {
+    $("activation-status").textContent =
+      `Impossibile aggiornare gli artefatti: ${error.message}`;
+  });
+  refreshRegressionRuns().catch((error) => {
+    $("regression-test-status").textContent =
+      `Impossibile aggiornare gli esperimenti: ${error.message}`;
+  });
+});
 $("scenario-select").addEventListener("change", (event) => loadScenario(event.target.value));
 $("asset-search").addEventListener("input", renderAssetList);
 $("signal-search").addEventListener("input", () => {
@@ -1654,6 +2361,10 @@ refreshTabularDatasets().catch((error) => {
 refreshRulDatasets().catch((error) => {
   $("rul-profile-status").textContent =
     `Impossibile aggiornare i dataset RUL: ${error.message}`;
+});
+refreshRegressionRuns().catch((error) => {
+  $("regression-test-status").textContent =
+    `Impossibile aggiornare gli esperimenti: ${error.message}`;
 });
 refreshArtifacts().catch((error) => {
   $("activation-status").textContent = `Impossibile caricare gli artefatti: ${error.message}`;

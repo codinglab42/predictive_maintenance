@@ -24,15 +24,21 @@ from src.local_workspace import (
     load_workspace_datasets,
 )
 from src.tabular_training import train_tabular_gradient_boosting
-from src.regression_training import train_regression_model
+from src.regression_training import (
+    TestSetAlreadyConsumed,
+    evaluate_regression_test_set,
+    train_regression_model,
+)
 from src.artifact_management import (
     activate_artifact,
+    rollback_artifact,
     run_batch_inference,
 )
 from src.application_services import (
     get_active_catalog,
     list_artifacts,
     list_datasets,
+    list_regression_runs,
 )
 
 
@@ -51,6 +57,31 @@ def build_payload(scenario_id: str = "nasa-ims-2nd-test") -> dict[str, object]:
             raise ValueError("Synthetic dashboard scenario must be a JSON object.")
         return normalize_dashboard_contract(scenario_document)
     raise ValueError(f"Unknown dashboard scenario: {scenario_id}")
+
+
+def _load_workspace_scenarios(
+    workspace_root: Path,
+) -> tuple[dict[str, bytes], list[dict[str, str]]]:
+    scenario_payloads: dict[str, bytes] = {}
+    scenario_descriptors: list[dict[str, str]] = []
+    for imported in load_workspace_datasets(workspace_root):
+        if imported.manifest.get("dataset_type") != "temporal_observations":
+            continue
+        scenario_id = f"dataset-{imported.dataset_id}"
+        scenario_record = imported.contract["scenario"]
+        scenario_payloads[scenario_id] = json.dumps(
+            imported.contract, allow_nan=False
+        ).encode("utf-8")
+        scenario_descriptors.append(
+            {
+                "scenario_id": scenario_id,
+                "scenario_name": str(
+                    scenario_record.get("scenario_name", scenario_record["scenario_id"])
+                ),
+                "scenario_type": str(scenario_record["scenario_type"]),
+            }
+        )
+    return scenario_payloads, scenario_descriptors
 
 
 class DashboardHandler(BaseHTTPRequestHandler):
@@ -125,6 +156,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 allow_nan=False,
             ).encode("utf-8")
             content_type = "application/json; charset=utf-8"
+        elif self.path == "/api/regression-runs" and self.workspace_root is not None:
+            content = json.dumps(
+                list_regression_runs(self.workspace_root),
+                allow_nan=False,
+            ).encode("utf-8")
+            content_type = "application/json; charset=utf-8"
         elif self.path in {"/api/replay", "/api/scenario/nasa-ims-2nd-test"}:
             content, content_type = self.payload, "application/json; charset=utf-8"
         elif self.path == "/api/scenarios" and self.scenario_descriptors is not None:
@@ -178,7 +215,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
             TABULAR_CSV_IMPORT_PATH,
             "/api/train/tabular",
             "/api/train/regression",
+            "/api/evaluate/regression-test",
             "/api/artifacts/activate",
+            "/api/artifacts/rollback",
             "/api/infer/batch",
         }:
             self.send_error(404)
@@ -189,7 +228,9 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if self.path in {
             "/api/train/tabular",
             "/api/train/regression",
+            "/api/evaluate/regression-test",
             "/api/artifacts/activate",
+            "/api/artifacts/rollback",
         }:
             if self.headers.get("Transfer-Encoding") is not None:
                 self._send_json(400, {"error": "Chunked JSON uploads are not supported."})
@@ -255,6 +296,51 @@ class DashboardHandler(BaseHTTPRequestHandler):
                             "manifest": result.manifest,
                         },
                     )
+                elif self.path == "/api/artifacts/rollback":
+                    scenario_id = request_document.get("scenario_id")
+                    task = request_document.get("task")
+                    reason = request_document.get("reason")
+                    target_type = request_document.get("target_type")
+                    if not isinstance(scenario_id, str) or not scenario_id:
+                        raise ValueError("scenario_id is required")
+                    if not isinstance(task, str) or not isinstance(reason, str):
+                        raise ValueError("task and reason are required")
+                    if target_type is None:
+                        target_type = (
+                            "binary_classification"
+                            if task == "classification"
+                            else "continuous_generic"
+                        )
+                    if not isinstance(target_type, str):
+                        raise ValueError("target_type must be a string")
+                    reference = rollback_artifact(
+                        self.workspace_root,
+                        scenario_id,
+                        task,
+                        target_type,
+                        reason,
+                    )
+                    self._send_json(200, reference)
+                elif self.path == "/api/evaluate/regression-test":
+                    run_id = request_document.get("run_id")
+                    if not isinstance(run_id, str) or not run_id:
+                        raise ValueError("run_id is required")
+                    if request_document.get("confirm") is not True:
+                        raise ValueError("explicit confirmation is required to evaluate the final test set")
+                    result = evaluate_regression_test_set(
+                        self.workspace_root,
+                        run_id,
+                        confirmed=True,
+                    )
+                    self._send_json(
+                        200,
+                        {
+                            "run_id": result.run_id,
+                            "artifact_id": result.artifact_id,
+                            "metrics": result.metrics,
+                            "manifest": result.manifest,
+                        },
+                    )
                 else:
                     artifact_id = request_document.get("artifact_id")
                     scenario_id = request_document.get("scenario_id")
@@ -282,6 +368,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                         target_type,
                     )
                     self._send_json(200, reference)
+            except TestSetAlreadyConsumed as error:
+                self._send_json(409, {"error": str(error)})
             except (ValueError, RuntimeError, OSError) as error:
                 self._send_json(400, {"error": str(error)})
             return
@@ -333,6 +421,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     "artifact_id": result.artifact_id,
                     "row_count": result.row_count,
                     "manifest": result.manifest,
+                    "preview_rows": result.preview_rows,
                 },
             )
             return
@@ -479,21 +568,11 @@ def main() -> None:
         "MAINTORA_WORKSPACE", str(Path.home() / ".maintora" / "workspace")
     )
     workspace_root = Path(workspace_value).expanduser().resolve()
-    for imported in load_workspace_datasets(workspace_root):
-        scenario_id = f"dataset-{imported.dataset_id}"
-        scenario_record = imported.contract["scenario"]
-        scenario_payloads[scenario_id] = json.dumps(
-            imported.contract, allow_nan=False
-        ).encode("utf-8")
-        scenario_descriptors.append(
-            {
-                "scenario_id": scenario_id,
-                "scenario_name": str(
-                    scenario_record.get("scenario_name", scenario_record["scenario_id"])
-                ),
-                "scenario_type": str(scenario_record["scenario_type"]),
-            }
-        )
+    workspace_scenarios, workspace_descriptors = _load_workspace_scenarios(
+        workspace_root
+    )
+    scenario_payloads.update(workspace_scenarios)
+    scenario_descriptors.extend(workspace_descriptors)
     server = ThreadingHTTPServer(
         ("127.0.0.1", 8502),
         partial(

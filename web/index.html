@@ -60,6 +60,47 @@
 
     <section id="maintenance-view" class="workspace-view">
       <div id="scenario-limitations" class="banner" hidden></div>
+      <section aria-labelledby="active-models-heading">
+        <h2 id="active-models-heading" data-text="activeModelsHeading">Modelli attivi nello scenario</h2>
+        <p class="muted" data-text="activeModelsDescription">
+          Lo stato è riferito all'artefatto attivo per ogni task e tipo target.
+        </p>
+        <p id="active-models-status" class="muted" role="status" aria-live="polite"></p>
+        <div id="active-models-list" class="record-list"></div>
+      </section>
+      <section aria-labelledby="batch-heading">
+        <h2 id="batch-heading" data-text="batchHeading">Inferenza batch</h2>
+        <label for="batch-csv-file" data-text="batchCsvFile">
+          CSV con le sole colonne feature
+        </label>
+        <input id="batch-csv-file" type="file" accept=".csv,text/csv">
+        <label for="batch-scenario-id" data-text="batchScenario">Scenario</label>
+        <input id="batch-scenario-id" value="nasa-ims-2nd-test">
+        <button id="batch-inference-button" type="button" data-text="runBatch">
+          Esegui inferenza batch
+        </button>
+        <p id="batch-status" class="muted" role="status" aria-live="polite"></p>
+        <div id="batch-preview" class="record-list"></div>
+        <a id="batch-download" hidden data-text="downloadBatchResults">
+          Scarica risultati CSV
+        </a>
+
+        <h3 data-text="rulBatchHeading">Inferenza batch RUL</h3>
+        <label for="batch-rul-csv-file" data-text="rulBatchCsvFile">
+          CSV con le sole colonne feature
+        </label>
+        <input id="batch-rul-csv-file" type="file" accept=".csv,text/csv">
+        <label for="batch-rul-scenario-id" data-text="rulBatchScenario">Scenario</label>
+        <input id="batch-rul-scenario-id" value="synthetic-rul">
+        <button id="batch-rul-inference-button" type="button" data-text="runRulBatch">
+          Esegui inferenza batch RUL
+        </button>
+        <p id="batch-rul-status" class="muted" role="status" aria-live="polite"></p>
+        <div id="batch-rul-preview" class="record-list"></div>
+        <a id="batch-rul-download" hidden data-text="downloadBatchResults">
+          Scarica risultati CSV
+        </a>
+      </section>
       <section id="validation-summary" class="validation" aria-live="polite" hidden></section>
 
       <section aria-labelledby="overview-title">
@@ -312,18 +353,10 @@
         </label>
       </div>
       <button id="activate-artifact-button" type="button" data-text="activateArtifact">Attiva esplicitamente</button>
+      <button id="rollback-artifact-button" type="button" disabled data-text="rollbackArtifact">
+        Ripristina artefatto precedente
+      </button>
       <p id="activation-status" class="muted" role="status" aria-live="polite"></p>
-
-      <h2 data-text="batchHeading">Inferenza batch</h2>
-      <label for="batch-csv-file" data-text="batchCsvFile">CSV con le sole colonne feature</label>
-      <input id="batch-csv-file" type="file" accept=".csv,text/csv">
-      <label>
-        <span data-text="batchScenario">Scenario</span>
-        <input id="batch-scenario-id" value="tabular-classification">
-      </label>
-      <button id="batch-inference-button" type="button" data-text="runBatch">Esegui inferenza batch</button>
-      <p id="batch-status" class="muted" role="status" aria-live="polite"></p>
-      <a id="batch-download" hidden>Scarica risultati CSV</a>
 
       <hr>
       <h2 data-text="rulProfileHeading">Profilo RUL 0.3.0</h2>
@@ -409,9 +442,16 @@
             <input id="rul-cap" type="number" min="0" step="0.1">
           </label>
           <label>
+            <span data-text="rulHorizonBinsLabel">Fasce orizzonte RUL (JSON, facoltative)</span>
+            <textarea id="rul-horizon-bins" rows="4" placeholder='[{"lower":0,"upper":25,"unit":"cycles"}]'></textarea>
+          </label>
+          <label>
             Seed
             <input id="rul-split-seed" type="number" min="0" value="42" required>
           </label>
+          <p class="muted" data-text="rulHorizonBinsDescription">
+            Intervalli [lower, upper), ordinati e contigui da zero; upper null indica +infinito. La fascia finale non specificata viene aggiunta automaticamente.
+          </p>
         </div>
         <button type="submit">Importa profilo RUL</button>
         <p id="rul-profile-status" class="muted" role="status" aria-live="polite"></p>
@@ -437,6 +477,14 @@
       </label>
       <button id="rul-training-button" type="button">Addestra RUL</button>
       <p id="rul-training-status" class="muted" role="status" aria-live="polite"></p>
+
+      <h3 data-text="regressionTestHeading">Valutazione finale</h3>
+      <label for="regression-run-select" data-text="regressionRunSelect">Esperimento di regressione</label>
+      <select id="regression-run-select"></select>
+      <button id="evaluate-regression-test-button" type="button" disabled data-text="evaluateRegressionTest">
+        Valuta sul test (una sola volta)
+      </button>
+      <p id="regression-test-status" class="muted" role="status" aria-live="polite"></p>
     </section>
   </main>
 </body>

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import csv
 import json
 import subprocess
 import sys
@@ -13,10 +14,57 @@ from urllib.error import HTTPError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
-from web_server import DashboardHandler
+from src.artifact_management import activate_artifact, load_active_artifacts
+from src.local_workspace import import_tabular_csv_to_workspace
+from src.regression_training import train_regression_model
+from web_server import DashboardHandler, _load_workspace_scenarios
 
 
 class DashboardServerTests(unittest.TestCase):
+    def test_workspace_tabular_training_datasets_are_not_dashboard_scenarios(self) -> None:
+        with TemporaryDirectory() as directory:
+            workspace_root = Path(directory) / "workspace"
+            source_path = Path(directory) / "rul.csv"
+            source_path.write_text(
+                "asset,time,signal,rul\nA,1,1,10\nB,2,2,9\nC,3,3,8\n",
+                encoding="utf-8",
+            )
+            profile = {
+                "profile_version": "0.3.0",
+                "task": "regression",
+                "target_type": "rul",
+                "feature_columns": ["signal"],
+                "target_column": "rul",
+                "group_column": "asset",
+                "time_column": "time",
+                "missing_values": "reject",
+                "label_nature": "synthetic",
+                "horizon": {"unit": "cycles", "event": "failure"},
+                "rul_derivation": "provided",
+                "rul_tolerance": {
+                    "type": "absolute",
+                    "value": 0.0,
+                    "unit": "cycles",
+                },
+                "censored_policy": "exclude_with_count",
+                "negative_rul_policy": "reject_file",
+                "split": {
+                    "strategy": "grouped_by_asset",
+                    "seed": 42,
+                    "train_fraction": 0.6,
+                    "validation_fraction": 0.2,
+                    "test_fraction": 0.2,
+                },
+            }
+            import_tabular_csv_to_workspace(source_path, profile, workspace_root)
+
+            scenario_payloads, scenario_descriptors = _load_workspace_scenarios(
+                workspace_root
+            )
+
+        self.assertEqual(scenario_payloads, {})
+        self.assertEqual(scenario_descriptors, [])
+
     def test_server_import_does_not_require_streamlit(self) -> None:
         code = """
 import builtins
@@ -214,7 +262,186 @@ import scripts.dashboard
                 with urlopen(train_request) as response:
                     trained = json.load(response)
                 self.assertEqual(trained["manifest"]["target_type"], "rul")
-                self.assertEqual(trained["manifest"]["test_set_status"], "consumed")
+                self.assertEqual(trained["manifest"]["test_set_status"], "not_consumed")
+                self.assertNotIn("test", trained["metrics"])
+
+                with urlopen(f"{root}/api/regression-runs") as response:
+                    runs = json.load(response)
+                self.assertEqual(len(runs), 1)
+                self.assertEqual(runs[0]["test_set_status"], "not_consumed")
+
+                evaluate_request = Request(
+                    f"{root}/api/evaluate/regression-test",
+                    data=json.dumps({
+                        "run_id": trained["run_id"],
+                        "confirm": True,
+                    }).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urlopen(evaluate_request) as response:
+                    evaluated = json.load(response)
+                self.assertEqual(evaluated["manifest"]["test_set_status"], "consumed")
+                self.assertIn("test", evaluated["metrics"])
+                with self.assertRaises(HTTPError) as error:
+                    urlopen(evaluate_request)
+                self.assertEqual(error.exception.code, 409)
+
+                activate_artifact(
+                    workspace_root,
+                    trained["artifact_id"],
+                    "synthetic-rul",
+                    "regression",
+                    "RUL batch inference test",
+                    target_type="rul",
+                )
+                batch_headers = {
+                    "Content-Type": "text/csv; charset=utf-8",
+                    "X-Source-Filename": "batch.csv",
+                    "X-Scenario-ID": "synthetic-rul",
+                    "X-Task": "regression",
+                    "X-Target-Type": "rul",
+                }
+                batch_request = Request(
+                    f"{root}/api/infer/batch",
+                    data=b"cycle,temperature\n1,20\n2,21\n",
+                    headers=batch_headers,
+                    method="POST",
+                )
+                with urlopen(batch_request) as response:
+                    batch = json.load(response)
+                self.assertEqual(batch["manifest"]["target_type"], "rul")
+                self.assertEqual(batch["manifest"]["target_unit"], "cycles")
+                self.assertEqual(batch["row_count"], 2)
+                self.assertEqual(len(batch["preview_rows"]), 2)
+                self.assertEqual(batch["preview_rows"][0]["target_unit"], "cycles")
+                self.assertEqual(
+                    batch["preview_rows"][0]["validation_status"],
+                    "exploratory",
+                )
+
+                result_request = Request(
+                    f"{root}/api/batch-results/{batch['artifact_id']}/{batch['batch_id']}.csv"
+                )
+                with urlopen(result_request) as response:
+                    result_rows = list(csv.DictReader(
+                        response.read().decode("utf-8").splitlines()
+                    ))
+                self.assertEqual(len(result_rows), 2)
+                self.assertEqual(result_rows[0]["scenario_id"], "synthetic-rul")
+                self.assertEqual(result_rows[0]["task"], "regression")
+                self.assertEqual(result_rows[0]["target_type"], "rul")
+                self.assertEqual(result_rows[0]["target_unit"], "cycles")
+                self.assertEqual(result_rows[0]["artifact_id"], trained["artifact_id"])
+                self.assertIn("predicted_value", result_rows[0])
+                self.assertIn("validation_status", result_rows[0])
+            finally:
+                server.shutdown()
+                thread.join()
+                server.server_close()
+
+    def test_rolls_back_active_regression_artifact_over_http(self) -> None:
+        with TemporaryDirectory() as directory:
+            workspace_root = Path(directory) / "workspace"
+            profile = {
+                "profile_version": "0.3.0",
+                "task": "regression",
+                "target_type": "continuous_generic",
+                "feature_columns": ["x"],
+                "target_column": "y",
+                "group_column": "asset",
+                "time_column": "time",
+                "label_nature": "synthetic",
+                "target_unit": "units",
+                "missing_values": "reject",
+                "horizon": "not_applicable",
+                "split": {
+                    "strategy": "grouped_by_asset",
+                    "seed": 42,
+                    "train_fraction": 0.5,
+                    "validation_fraction": 0.25,
+                    "test_fraction": 0.25,
+                },
+            }
+            contract = {
+                "dataset_type": "tabular_training",
+                "profile": profile,
+                "rows": [
+                    {
+                        "asset": f"A{asset}",
+                        "time": row,
+                        "x": float(row),
+                        "y": float(asset + row),
+                    }
+                    for asset in range(4)
+                    for row in range(2)
+                ],
+            }
+            first = train_regression_model(
+                contract,
+                workspace_root,
+                "rollback-http",
+                "constant",
+            )
+            second = train_regression_model(
+                contract,
+                workspace_root,
+                "rollback-http",
+                "constant",
+            )
+            activate_artifact(
+                workspace_root,
+                first.artifact_id,
+                "rollback-http",
+                "regression",
+                "Initial",
+                "continuous_generic",
+            )
+            activate_artifact(
+                workspace_root,
+                second.artifact_id,
+                "rollback-http",
+                "regression",
+                "Replacement",
+                "continuous_generic",
+            )
+            server = ThreadingHTTPServer(
+                ("127.0.0.1", 0),
+                partial(
+                    DashboardHandler,
+                    payload=b"{}",
+                    workspace_root=workspace_root,
+                    scenario_descriptors=[],
+                    scenario_payloads={},
+                    scenario_lock=threading.Lock(),
+                ),
+            )
+            thread = threading.Thread(target=server.serve_forever)
+            thread.start()
+            root = f"http://127.0.0.1:{server.server_port}"
+            rollback_request = Request(
+                f"{root}/api/artifacts/rollback",
+                data=json.dumps({
+                    "scenario_id": "rollback-http",
+                    "task": "regression",
+                    "target_type": "continuous_generic",
+                    "reason": "HTTP rollback acceptance",
+                }).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            try:
+                try:
+                    with urlopen(rollback_request) as response:
+                        rollback = json.load(response)
+                except HTTPError as error:
+                    self.fail(f"rollback failed: {error.read().decode('utf-8')}")
+                self.assertEqual(rollback["artifact_id"], first.artifact_id)
+                active = load_active_artifacts(workspace_root)
+                self.assertEqual(
+                    active["rollback-http/regression/continuous_generic"]["artifact_id"],
+                    first.artifact_id,
+                )
             finally:
                 server.shutdown()
                 thread.join()

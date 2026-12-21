@@ -10,6 +10,7 @@ from src.csv_import import (
     MAX_TABULAR_FEATURES,
     import_tabular_training_csv,
     import_temporal_observations_csv,
+    validate_regression_profile,
 )
 
 
@@ -198,6 +199,121 @@ class RegressionCsvImportTests(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "negative RUL"):
             import_tabular_training_csv(path, self.profile)
+
+    def test_derived_rul_censor_negative_and_cap_counts(self) -> None:
+        profile = dict(
+            self.profile,
+            rul_derivation="derived",
+            rul_tolerance={"type": "absolute", "value": 1.0, "unit": "seconds"},
+            censored_policy="exclude_with_count",
+            negative_rul_policy="drop_and_count",
+            rul_cap=1800,
+        )
+        path = self.directory / "rul-derived.csv"
+        path.write_text(
+            "cycle,temperature,asset,time,event_time,rul\n"
+            "1,20,A,2026-01-01T00:00:00Z,2026-01-01T01:00:00Z,3600.5\n"
+            "2,21,B,2026-01-02T00:00:00Z,,\n"
+            "3,22,C,2026-01-03T01:00:00Z,2026-01-03T00:00:00Z,\n"
+            "4,23,D,2026-01-04T00:00:00Z,2026-01-04T00:10:00Z,600\n",
+            encoding="utf-8",
+        )
+
+        document = import_tabular_training_csv(path, profile)
+
+        self.assertEqual(document["row_count"], 2)
+        self.assertEqual(document["rows"][0]["rul"], 1800.0)
+        self.assertEqual(document["rows"][0]["rul_original_target"], 3600.0)
+        self.assertEqual(document["rows"][1]["rul"], 600.0)
+        self.assertEqual(document["rows"][1]["rul_original_target"], 600.0)
+        self.assertEqual(
+            document["validation"],
+            {
+                "rejected_count": 2,
+                "censored_count": 1,
+                "negative_count": 1,
+                "cap_count": 1,
+            },
+        )
+
+    def test_derived_rul_rejects_inconsistent_targets_and_censored_rows(self) -> None:
+        profile = dict(
+            self.profile,
+            rul_derivation="derived",
+            rul_tolerance={"type": "absolute", "value": 1.0, "unit": "seconds"},
+        )
+        path = self.directory / "rul-derived.csv"
+        path.write_text(
+            "cycle,temperature,asset,time,event_time,rul\n"
+            "1,20,A,2026-01-01T00:00:00Z,2026-01-01T01:00:00Z,3598\n",
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(ValueError, "inconsistent with event_time"):
+            import_tabular_training_csv(path, profile)
+
+        path.write_text(
+            "cycle,temperature,asset,time,event_time,rul\n"
+            "1,20,A,2026-01-01T00:00:00Z,,\n",
+            encoding="utf-8",
+        )
+        rejecting_profile = dict(profile, censored_policy="reject_file")
+        with self.assertRaisesRegex(ValueError, "contains censored RUL data"):
+            import_tabular_training_csv(path, rejecting_profile)
+
+    def test_rul_tolerance_must_be_absolute_and_match_target_unit(self) -> None:
+        path = self.directory / "rul.csv"
+        path.write_text(
+            "cycle,temperature,asset,time,rul\n"
+            "1,20,A,2026-01-01T00:00:00Z,10\n",
+            encoding="utf-8",
+        )
+        for tolerance in (
+            {"type": "relative", "value": 0.01},
+            {"type": "absolute", "value": 1.0, "unit": "cycles"},
+        ):
+            with self.subTest(tolerance=tolerance):
+                profile = dict(self.profile, rul_tolerance=tolerance)
+                with self.assertRaisesRegex(ValueError, "rul_tolerance"):
+                    import_tabular_training_csv(path, profile)
+
+    def test_rul_metadata_columns_are_rejected_as_features(self) -> None:
+        path = self.directory / "rul.csv"
+        path.write_text(
+            "cycle,temperature,asset,time,event_time,rul\n"
+            "1,20,A,2026-01-01T00:00:00Z,2026-01-01T01:00:00Z,3600\n",
+            encoding="utf-8",
+        )
+        for feature in ("asset", "time", "rul", "event_time"):
+            with self.subTest(feature=feature):
+                profile = dict(
+                    self.profile,
+                    feature_columns=[feature],
+                    rul_derivation="derived",
+                )
+                with self.assertRaisesRegex(ValueError, "feature|distinct"):
+                    import_tabular_training_csv(path, profile)
+
+    def test_regression_profile_requires_target_horizon_unit_and_split(self) -> None:
+        for field, message in (
+            ("target_column", "target_column"),
+            ("horizon", "horizon"),
+            ("split", "split configuration"),
+        ):
+            with self.subTest(field=field):
+                profile = dict(self.profile)
+                profile.pop(field)
+                with self.assertRaisesRegex(ValueError, message):
+                    validate_regression_profile(profile)
+
+        generic_profile = dict(
+            self.profile,
+            target_type="continuous_generic",
+            horizon="not_applicable",
+            target_unit="seconds",
+        )
+        generic_profile.pop("target_unit")
+        with self.assertRaisesRegex(ValueError, "target_unit"):
+            validate_regression_profile(generic_profile)
 
 
 class TabularCsvImportTests(unittest.TestCase):
