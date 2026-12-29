@@ -175,6 +175,78 @@
     </section>
 
     <section id="data-models-view" class="workspace-view" hidden>
+      <h2>Catalogo casi e importazione offline</h2>
+      <p id="offline-cases-status" class="muted" role="status" aria-live="polite"></p>
+      <div class="form-grid">
+        <label>
+          <span>Caso</span>
+          <select id="offline-case-select"></select>
+        </label>
+        <label>
+          <span>Stato diritti</span>
+          <select id="offline-rights-status">
+            <option value="verified_allowed">verified_allowed</option>
+            <option value="not_verified" selected>not_verified</option>
+            <option value="not_allowed">not_allowed</option>
+          </select>
+        </label>
+        <label>
+          <span>Azione</span>
+          <select id="offline-rights-action">
+            <option value="import_experiment">import_experiment</option>
+            <option value="train">train</option>
+            <option value="export_report">export_report</option>
+            <option value="export_model">export_model</option>
+          </select>
+        </label>
+        <label>
+          <span>Fonte</span>
+          <input id="offline-rights-source">
+        </label>
+        <label>
+          <span>Motivo conferma manuale</span>
+          <input id="offline-rights-confirmation">
+        </label>
+      </div>
+      <button id="offline-rights-submit" type="button">Registra evidenza diritti</button>
+      <button id="offline-import-start" type="button">Avvia importazione offline</button>
+      <div id="offline-import-status" class="record-list"></div>
+      <h3>Esperimento 0.4.0</h3>
+      <div class="form-grid">
+        <label>
+          <span>Dataset offline</span>
+          <select id="offline-training-dataset-select"></select>
+        </label>
+        <label>
+          <span>ID scenario</span>
+          <input id="offline-training-scenario-id" value="0.4-offline">
+        </label>
+        <label>
+          <span>Esperimento</span>
+          <select id="offline-run-select"></select>
+        </label>
+      </div>
+      <button id="offline-training-submit" type="button">Avvia training</button>
+      <button id="offline-test-submit" type="button">Valuta test finale una sola volta</button>
+      <p id="offline-experiment-status" class="muted" role="status" aria-live="polite"></p>
+      <h3>Pacchetto modello</h3>
+      <div class="form-grid">
+        <label>
+          <span>Artefatto da esportare</span>
+          <select id="model-package-artifact-select"></select>
+        </label>
+        <label>
+          <span>Pacchetto ZIP da reimportare</span>
+          <input id="model-package-file" type="file" accept=".zip,application/zip">
+        </label>
+      </div>
+      <button id="model-package-export" type="button">Esporta pacchetto</button>
+      <button id="model-package-reimport" type="button">Reimporta senza attivare</button>
+      <p id="model-package-status" class="muted" role="status" aria-live="polite"></p>
+      <h3>Rapporti locali</h3>
+      <button id="report-json-export" type="button">Esporta rapporto JSON</button>
+      <button id="report-html-export" type="button">Esporta rapporto HTML</button>
+      <hr>
       <h2 data-text="temporalCsvImport">Importa CSV di osservazioni</h2>
       <p id="workspace-path" class="muted"></p>
       <p class="banner" data-text="temporalCsvDescription">

@@ -178,6 +178,65 @@ def load_workspace_datasets(workspace_root: Path) -> list[DatasetImportResult]:
         if not dataset_path.is_dir():
             raise ValueError(f"unexpected file in workspace datasets: {dataset_path}")
         manifest_path = dataset_path / "manifest.json"
+        try:
+            initial_manifest = (
+                json.loads(manifest_path.read_text(encoding="utf-8"))
+                if manifest_path.exists()
+                else None
+            )
+        except (OSError, json.JSONDecodeError) as error:
+            raise ValueError(f"could not read persisted dataset manifest {manifest_path}: {error}") from error
+        if isinstance(initial_manifest, dict) and initial_manifest.get("manifest_version") == "0.4.0":
+            try:
+                manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as error:
+                raise ValueError(f"could not read persisted 0.4.0 dataset {dataset_path}: {error}") from error
+            if not isinstance(manifest, dict):
+                raise ValueError(f"persisted 0.4.0 dataset manifest must be an object: {manifest_path}")
+            if (
+                manifest.get("dataset_id") != dataset_path.name
+                or manifest.get("contract_version") != "0.4.0"
+                or manifest.get("contract_file") != "records.jsonl"
+                or manifest.get("import_status") != "completed"
+            ):
+                raise ValueError(f"unsupported or inconsistent 0.4.0 dataset manifest: {manifest_path}")
+            records_path = dataset_path / "records.jsonl"
+            if not records_path.is_file():
+                raise ValueError(f"0.4.0 dataset records are missing: {records_path}")
+            expected_contract_digest = manifest.get("contract_sha256")
+            if not isinstance(expected_contract_digest, str) or (
+                _sha256_file(records_path) != expected_contract_digest
+            ):
+                raise ValueError(f"dataset records checksum mismatch: {records_path}")
+            record_count = 0
+            try:
+                with records_path.open("r", encoding="utf-8") as stream:
+                    for line in stream:
+                        if not line.strip():
+                            continue
+                        record = json.loads(line)
+                        if not isinstance(record, dict):
+                            raise ValueError("0.4.0 JSON Lines record must be an object")
+                        record_count += 1
+            except (OSError, json.JSONDecodeError) as error:
+                raise ValueError(f"could not read persisted 0.4.0 records {records_path}: {error}") from error
+            if manifest.get("record_count") != record_count:
+                raise ValueError(f"0.4.0 dataset record count mismatch: {records_path}")
+            if manifest.get("dataset_type") not in {"cmapss_fd001", "hydraulic"}:
+                raise ValueError(f"unsupported 0.4.0 dataset type: {manifest_path}")
+            datasets.append(
+                DatasetImportResult(
+                    str(manifest["dataset_id"]),
+                    dataset_path,
+                    {
+                        "dataset_type": manifest["dataset_type"],
+                        "contract_version": "0.4.0",
+                        "row_count": record_count,
+                    },
+                    manifest,
+                )
+            )
+            continue
         contract_path = dataset_path / "contract.json"
         try:
             manifest = json.loads(manifest_path.read_text(encoding="utf-8"))

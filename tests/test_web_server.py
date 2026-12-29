@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import csv
+import hashlib
 import json
 import subprocess
 import sys
 import threading
 import unittest
 from functools import partial
+from unittest.mock import patch
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -17,10 +19,297 @@ from urllib.request import Request, urlopen
 from src.artifact_management import activate_artifact, load_active_artifacts
 from src.local_workspace import import_tabular_csv_to_workspace
 from src.regression_training import train_regression_model
+from src.rights_evidence import register_rights_evidence
 from web_server import DashboardHandler, _load_workspace_scenarios
 
 
+class FakeOfflineModel:
+    def __init__(self, *args, **kwargs) -> None:
+        self.mean = 0.0
+
+    def fit(self, features, targets) -> None:
+        self.mean = float(sum(float(value) for value in targets) / len(targets))
+
+    def predict(self, features):
+        import numpy as np
+
+        return np.full(len(features), self.mean, dtype=np.float64)
+
+    def save(self, path: str) -> None:
+        Path(path).write_text(
+            json.dumps({"model_type": "fake"}) + "\n",
+            encoding="utf-8",
+        )
+
+    def load(self, path: str) -> None:
+        data = json.loads(Path(path).read_text(encoding="utf-8"))
+        if data.get("model_type") != "fake":
+            raise ValueError("invalid fake model")
+
+
+class FakeOfflineCore:
+    DecisionTreeRegressor = FakeOfflineModel
+    RandomForestRegressor = FakeOfflineModel
+    GradientBoostingRegressor = FakeOfflineModel
+
+
 class DashboardServerTests(unittest.TestCase):
+    def test_release_report_json_and_html_are_exportable_offline(self) -> None:
+        with TemporaryDirectory() as directory:
+            workspace_root = Path(directory) / "workspace"
+            run_id = "a" * 32
+            run_path = workspace_root / "experiments" / run_id
+            run_path.mkdir(parents=True)
+            (run_path / "config.json").write_text(
+                json.dumps({
+                    "config_version": "0.4.0",
+                    "run_id": run_id,
+                    "dataset_id": "d" * 32,
+                    "case_id": "cmapss-fd001",
+                    "scenario_id": "cmapss-e2e",
+                    "task": "regression",
+                    "target_type": "rul",
+                    "model": "DecisionTreeRegressor",
+                    "engine_version": "ml_core 4.7.0",
+                    "feature_columns": ["cycle"],
+                    "split_assignment": {"train": 6, "validation": 2, "test": 2},
+                }, ensure_ascii=False) + "\n",
+                encoding="utf-8",
+            )
+            (run_path / "metrics.json").write_text(
+                json.dumps({
+                    "test_set_status": "consumed",
+                    "validation": {"mae": 1.0},
+                    "baseline_validation": {"mae": 2.0},
+                    "test": {"selected": {"mae": 1.2}},
+                }, ensure_ascii=False) + "\n",
+                encoding="utf-8",
+            )
+            from src.rights_evidence import register_rights_evidence
+
+            register_rights_evidence(
+                workspace_root,
+                case_id="cmapss-fd001",
+                action="export_report",
+                status="verified_allowed",
+                basis="test",
+                conditions="test",
+                attribution="test",
+                source="test",
+                confirmation_reason="test",
+            )
+            server = ThreadingHTTPServer(
+                ("127.0.0.1", 0),
+                partial(
+                    DashboardHandler,
+                    payload=b"{}",
+                    workspace_root=workspace_root,
+                    scenario_descriptors=[],
+                    scenario_payloads={},
+                    scenario_lock=threading.Lock(),
+                ),
+            )
+            thread = threading.Thread(target=server.serve_forever)
+            thread.start()
+            root = f"http://127.0.0.1:{server.server_port}"
+            try:
+                with urlopen(f"{root}/api/reports/{run_id}.json") as response:
+                    document = json.load(response)
+                    self.assertEqual(response.headers["Content-Type"].split(";")[0], "application/json")
+                self.assertEqual(document["report_type"], "training_evaluation")
+                with urlopen(f"{root}/api/reports/{run_id}.html") as response:
+                    html_bytes = response.read()
+                    self.assertEqual(response.headers["Content-Type"].split(";")[0], "text/html")
+                self.assertIn(b"<html>", html_bytes)
+                self.assertIn(b"not industrial validation", html_bytes)
+            finally:
+                server.shutdown()
+                thread.join()
+                server.server_close()
+
+    def test_offline_experiment_api_defers_and_consumes_test_once(self) -> None:
+        with TemporaryDirectory() as directory:
+            base = Path(directory)
+            workspace_root = base / "workspace"
+            dataset_path = workspace_root / "datasets" / "cmapss-api"
+            dataset_path.mkdir(parents=True)
+            records = []
+            for index in range(12):
+                split = "train" if index < 6 else "validation" if index < 9 else "test"
+                records.append({
+                    "record_id": f"train_FD001.txt:{index + 1}",
+                    "values": {"setting_1": float(index), "sensor_1": float(index * 2)},
+                    "asset_id": str(index // 4 + 1),
+                    "axis": {"name": "cycle", "unit": "cycles", "value": index + 1},
+                    "target": float(index),
+                    "split": split,
+                })
+            records_bytes = "".join(
+                json.dumps(record, sort_keys=True, allow_nan=False) + "\n"
+                for record in records
+            ).encode("utf-8")
+            (dataset_path / "records.jsonl").write_bytes(records_bytes)
+            manifest = {
+                "manifest_version": "0.4.0",
+                "dataset_id": "cmapss-api",
+                "dataset_type": "cmapss_fd001",
+                "contract_version": "0.4.0",
+                "contract_file": "records.jsonl",
+                "contract_sha256": hashlib.sha256(records_bytes).hexdigest(),
+                "import_status": "completed",
+                "label_nature": "synthetic",
+                "feature_columns": ["setting_1", "sensor_1"],
+            }
+            (dataset_path / "manifest.json").write_text(
+                json.dumps(manifest, ensure_ascii=False, indent=2, allow_nan=False) + "\n",
+                encoding="utf-8",
+            )
+            register_rights_evidence(
+                workspace_root,
+                case_id="cmapss-fd001",
+                action="train",
+                status="verified_allowed",
+                basis="test",
+                conditions="test",
+                attribution="test",
+                source="test",
+                confirmation_reason="test",
+            )
+
+            server = ThreadingHTTPServer(
+                ("127.0.0.1", 0),
+                partial(
+                    DashboardHandler,
+                    payload=b"{}",
+                    workspace_root=workspace_root,
+                    scenario_descriptors=[],
+                    scenario_payloads={},
+                    scenario_lock=threading.Lock(),
+                ),
+            )
+            thread = threading.Thread(target=server.serve_forever)
+            thread.start()
+            root = f"http://127.0.0.1:{server.server_port}"
+            try:
+                train_request = Request(
+                    f"{root}/api/train/offline",
+                    data=json.dumps({
+                        "dataset_id": "cmapss-api",
+                        "scenario_id": "cmapss-e2e",
+                    }).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with patch(
+                    "src.offline_experiments.load_ml_core",
+                    return_value=FakeOfflineCore(),
+                ):
+                    with urlopen(train_request) as response:
+                        trained = json.load(response)
+                    evaluate_request = Request(
+                        f"{root}/api/evaluate/offline-test",
+                        data=json.dumps({
+                            "run_id": trained["run_id"],
+                            "confirm": True,
+                        }).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with urlopen(evaluate_request) as response:
+                        evaluated = json.load(response)
+                    with self.assertRaises(HTTPError) as error:
+                        urlopen(evaluate_request)
+                    self.assertEqual(error.exception.code, 409)
+                self.assertNotIn("test", trained["metrics"])
+                self.assertIn("test", evaluated["metrics"])
+            finally:
+                server.shutdown()
+                thread.join()
+                server.server_close()
+
+    def test_offline_import_api_requires_rights_and_publishes_after_confirmation(self) -> None:
+        with TemporaryDirectory() as directory:
+            base = Path(directory)
+            workspace_root = base / "workspace"
+            authorized_root = base / "authorized"
+            (authorized_root / "cmapss").mkdir(parents=True)
+            source = authorized_root / "cmapss" / "train_FD001.txt"
+            lines = []
+            for engine in range(1, 101):
+                cycle_count = 207 if engine <= 31 else 206
+                for cycle in range(1, cycle_count + 1):
+                    fields = [str(engine), str(cycle), "0", "0", "0"] + [
+                        str(100 + engine + cycle + index) for index in range(21)
+                    ]
+                    lines.append(" ".join(fields) + "\n")
+            source.write_text("".join(lines), encoding="utf-8")
+
+            server = ThreadingHTTPServer(
+                ("127.0.0.1", 0),
+                partial(
+                    DashboardHandler,
+                    payload=b"{}",
+                    workspace_root=workspace_root,
+                    scenario_descriptors=[],
+                    scenario_payloads={},
+                    scenario_lock=threading.Lock(),
+                    authorized_data_root=authorized_root,
+                ),
+            )
+            thread = threading.Thread(target=server.serve_forever)
+            thread.start()
+            root = f"http://127.0.0.1:{server.server_port}"
+            try:
+                with urlopen(f"{root}/api/cases") as response:
+                    cases = json.load(response)
+                case = next(item for item in cases if item["case_id"] == "cmapss-fd001")
+                self.assertEqual(case["rights_evidence_status"], "not_verified")
+
+                rights_request = Request(
+                    f"{root}/api/rights/evidence",
+                    data=json.dumps({
+                        "case_id": "cmapss-fd001",
+                        "action": "import_experiment",
+                        "status": "verified_allowed",
+                        "basis": "test",
+                        "conditions": "test",
+                        "attribution": "test",
+                        "source": "test",
+                        "confirmation_reason": "test",
+                    }).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urlopen(rights_request) as response:
+                    self.assertEqual(response.status, 200)
+
+                start_request = Request(
+                    f"{root}/api/import/offline/start",
+                    data=json.dumps({"case_id": "cmapss-fd001"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urlopen(start_request) as response:
+                    status = json.load(response)
+                self.assertEqual(status["import_status"], "pending")
+
+                publish_request = Request(
+                    f"{root}/api/import/offline/publish",
+                    data=json.dumps({
+                        "import_id": status["import_id"],
+                        "confirm": True,
+                    }).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urlopen(publish_request) as response:
+                    published = json.load(response)
+                self.assertEqual(published["import_status"], "completed")
+            finally:
+                server.shutdown()
+                thread.join()
+                server.server_close()
+
     def test_workspace_tabular_training_datasets_are_not_dashboard_scenarios(self) -> None:
         with TemporaryDirectory() as directory:
             workspace_root = Path(directory) / "workspace"

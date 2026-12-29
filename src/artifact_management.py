@@ -63,7 +63,7 @@ def load_verified_artifact(workspace_root: Path, artifact_id: str) -> ArtifactLo
         raise ValueError(f"could not read artifact manifest {manifest_path}: {error}") from error
     if not isinstance(manifest, dict):
         raise ValueError(f"artifact manifest must be a JSON object: {manifest_path}")
-    if manifest.get("manifest_version") not in {"0.2.0", "0.3.0"}:
+    if manifest.get("manifest_version") not in {"0.2.0", "0.3.0", "0.4.0"}:
         raise ValueError("unsupported artifact manifest version")
     if manifest.get("artifact_id") != artifact_id:
         raise ValueError("artifact manifest ID mismatch")

@@ -16,6 +16,57 @@ window.MaintoraApi = (() => {
     getScenario: (scenarioId) =>
       requestJson(`/api/scenario/${encodeURIComponent(scenarioId)}`),
     getDatasets: () => requestJson("/api/datasets"),
+    getCases: () => requestJson("/api/cases"),
+    getOfflineImports: () => requestJson("/api/offline-imports"),
+    getOfflineRuns: () => requestJson("/api/offline-runs"),
+    getRights: () => requestJson("/api/rights"),
+    registerRightsEvidence: (document) =>
+      requestJson("/api/rights/evidence", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(document),
+      }),
+    startOfflineImport: (caseId) =>
+      requestJson("/api/import/offline/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ case_id: caseId }),
+      }),
+    publishOfflineImport: (importId) =>
+      requestJson("/api/import/offline/publish", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ import_id: importId, confirm: true }),
+      }),
+    cancelOfflineImport: (importId) =>
+      requestJson("/api/import/offline/cancel", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ import_id: importId }),
+      }),
+    trainOffline: (datasetId, scenarioId) =>
+      requestJson("/api/train/offline", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          dataset_id: datasetId,
+          scenario_id: scenarioId,
+        }),
+      }),
+    evaluateOfflineTest: (runId) =>
+      requestJson("/api/evaluate/offline-test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ run_id: runId, confirm: true }),
+      }),
+    reimportModelPackage: (file) =>
+      requestJson("/api/models/reimport", {
+        method: "POST",
+        headers: { "Content-Type": "application/zip" },
+        body: file,
+      }),
+    exportReleaseReport: (runId, format) =>
+      `/api/reports/${encodeURIComponent(runId)}.${format}`,
     getArtifacts: (scenarioId, task) =>
       requestJson(
         `/api/artifacts?scenario_id=${encodeURIComponent(scenarioId)}&task=${encodeURIComponent(task)}`,

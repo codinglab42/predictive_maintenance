@@ -1459,6 +1459,108 @@ async function refreshScenarioList(preferredScenarioId = null) {
   populateScenarioList(scenarios, preferredScenarioId);
 }
 
+async function refreshModelPackages() {
+  const [classification, regression] = await Promise.all([
+    window.MaintoraApi.getArtifacts("", "classification"),
+    window.MaintoraApi.getArtifacts("", "regression"),
+  ]);
+  const select = $("model-package-artifact-select");
+  select.replaceChildren();
+  const seen = new Set();
+  for (const artifact of [...classification, ...regression]) {
+    if (seen.has(artifact.artifact_id) || artifact.manifest_version !== "0.4.0") continue;
+    seen.add(artifact.artifact_id);
+    const option = document.createElement("option");
+    option.value = artifact.artifact_id;
+    option.textContent =
+      `${artifact.artifact_id} (${artifact.task}/${artifact.target_type})`;
+    select.append(option);
+  }
+  $("model-package-export").disabled = select.options.length === 0;
+}
+
+async function reimportModelPackage() {
+  const file = $("model-package-file").files[0];
+  if (!file) {
+    $("model-package-status").textContent = "Seleziona un pacchetto ZIP.";
+    return;
+  }
+  $("model-package-status").textContent = "Reimportazione in corso…";
+  const result = await window.MaintoraApi.reimportModelPackage(file);
+  $("model-package-status").textContent =
+    `Reimportato come artefatto ${result.artifact_id}; disponibile ma non attivo.`;
+  await refreshModelPackages();
+  await refreshArtifacts();
+}
+
+async function refreshOfflineExperiments() {
+  const [datasets, runs] = await Promise.all([
+    window.MaintoraApi.getDatasets(),
+    window.MaintoraApi.getOfflineRuns(),
+  ]);
+  const datasetSelect = $("offline-training-dataset-select");
+  datasetSelect.replaceChildren();
+  for (const dataset of datasets.filter((item) =>
+    item.dataset_type === "cmapss_fd001" || item.dataset_type === "hydraulic"
+  )) {
+    const option = document.createElement("option");
+    option.value = dataset.dataset_id;
+    option.textContent =
+      `${dataset.dataset_id} (${dataset.dataset_type}, ${dataset.row_count ?? "?"} righe)`;
+    datasetSelect.append(option);
+  }
+  $("offline-training-submit").disabled = datasetSelect.options.length === 0;
+
+  const runSelect = $("offline-run-select");
+  runSelect.replaceChildren();
+  for (const run of runs) {
+    const option = document.createElement("option");
+    option.value = run.run_id;
+    option.textContent =
+      `${run.run_id} (${run.case_id}/${run.task}, test=${run.test_set_status})`;
+    runSelect.append(option);
+  }
+  $("offline-test-submit").disabled =
+    runSelect.options.length === 0 ||
+    runSelect.selectedOptions[0]?.textContent.includes("test=consumed");
+}
+
+async function trainOfflineExperiment() {
+  const datasetId = $("offline-training-dataset-select").value;
+  const scenarioId = $("offline-training-scenario-id").value.trim();
+  if (!datasetId || !scenarioId) return;
+  const status = $("offline-experiment-status");
+  status.textContent = "Training 0.4.0 in corso…";
+  try {
+    const result = await window.MaintoraApi.trainOffline(datasetId, scenarioId);
+    status.textContent =
+      `Training completato: run ${result.run_id}, artefatto ${result.artifact_id}; ` +
+      `test finale non consumato.`;
+    await refreshOfflineExperiments();
+    await refreshModelPackages();
+  } catch (error) {
+    status.textContent = `Training 0.4.0 non riuscito: ${error.message}`;
+  }
+}
+
+async function evaluateOfflineTest() {
+  const runId = $("offline-run-select").value;
+  if (!runId) return;
+  if (!window.confirm(
+    "Confermi la valutazione finale sul test una sola volta? Non sarà possibile riutilizzarlo."
+  )) return;
+  const status = $("offline-experiment-status");
+  status.textContent = "Valutazione test finale in corso…";
+  try {
+    const result = await window.MaintoraApi.evaluateOfflineTest(runId);
+    status.textContent =
+      `Test finale consumato: run ${result.run_id}, artefatto ${result.artifact_id}.`;
+    await refreshOfflineExperiments();
+  } catch (error) {
+    status.textContent = `Valutazione test finale non riuscita: ${error.message}`;
+  }
+}
+
 function renderTabularCsvImportStatus() {
   const status = $("tabular-csv-import-status");
   if (!status) return;
@@ -1469,6 +1571,90 @@ function renderTabularCsvImportStatus() {
   } else if (tabularCsvImportStatus?.type === "error") {
     status.textContent = t().tabularCsvImportFailure(tabularCsvImportStatus.message);
   }
+}
+
+async function refreshOfflineCases() {
+  const [cases, imports] = await Promise.all([
+    window.MaintoraApi.getCases(),
+    window.MaintoraApi.getOfflineImports(),
+  ]);
+  const select = $("offline-case-select");
+  select.replaceChildren();
+  for (const item of cases) {
+    const option = document.createElement("option");
+    option.value = item.case_id;
+    option.textContent =
+      `${item.case_id} (${item.task}/${item.target_type}, ` +
+      `diritti=${item.rights_evidence_status})`;
+    select.append(option);
+  }
+  const status = $("offline-cases-status");
+  status.textContent = cases
+    .map((item) => `${item.case_id}: ${item.rights_evidence_status}`)
+    .join(" · ");
+  const list = $("offline-import-status");
+  list.replaceChildren();
+  for (const item of imports) {
+    const record = document.createElement("div");
+    record.className = "record";
+    const manifest = item.manifest ?? {};
+    record.textContent =
+      `${item.case_id} · ${item.import_status} · ${manifest.quality_status ?? "valid"} · ` +
+      `${manifest.record_count ?? "?"} righe`;
+    if (item.import_status === "pending") {
+      const publish = document.createElement("button");
+      publish.type = "button";
+      publish.textContent = "Conferma pubblicazione";
+      publish.addEventListener("click", async () => {
+        try {
+          await window.MaintoraApi.publishOfflineImport(item.import_id);
+          await refreshOfflineCases();
+          await refreshTabularDatasets();
+          await refreshOfflineExperiments();
+        } catch (error) {
+          record.textContent += ` · Errore: ${error.message}`;
+        }
+      });
+      const cancel = document.createElement("button");
+      cancel.type = "button";
+      cancel.textContent = "Annulla";
+      cancel.addEventListener("click", async () => {
+        try {
+          await window.MaintoraApi.cancelOfflineImport(item.import_id);
+          await refreshOfflineCases();
+        } catch (error) {
+          record.textContent += ` · Errore: ${error.message}`;
+        }
+      });
+      record.append(document.createElement("br"), publish, cancel);
+    }
+    list.append(record);
+  }
+}
+
+async function registerOfflineRights() {
+  const caseId = $("offline-case-select").value;
+  if (!caseId) return;
+  await window.MaintoraApi.registerRightsEvidence({
+    case_id: caseId,
+    action: $("offline-rights-action").value,
+    status: $("offline-rights-status").value,
+    basis: "manual_confirmation",
+    conditions: "terms_reviewed_for_the_action",
+    attribution: "source",
+    source: $("offline-rights-source").value.trim(),
+    confirmation_reason: $("offline-rights-confirmation").value.trim(),
+  });
+  await refreshOfflineCases();
+}
+
+async function startOfflineImport() {
+  const caseId = $("offline-case-select").value;
+  if (!caseId) return;
+  const result = await window.MaintoraApi.startOfflineImport(caseId);
+  $("offline-cases-status").textContent =
+    `Import in attesa di pubblicazione: ${result.import_id}`;
+  await refreshOfflineCases();
 }
 
 async function refreshTabularDatasets() {
@@ -2261,6 +2447,47 @@ $("maintenance-view-button").addEventListener("click", () => {
   });
 });
 $("data-models-view-button").addEventListener("click", () => setView("data-models"));
+$("offline-rights-submit").addEventListener("click", () => {
+  registerOfflineRights().catch((error) => {
+    $("offline-cases-status").textContent = `Errore diritti: ${error.message}`;
+  });
+});
+$("offline-import-start").addEventListener("click", () => {
+  startOfflineImport().catch((error) => {
+    $("offline-cases-status").textContent = `Importazione non avviata: ${error.message}`;
+  });
+});
+$("offline-training-submit").addEventListener("click", () => {
+  trainOfflineExperiment().catch((error) => {
+    $("offline-experiment-status").textContent = `Training non riuscito: ${error.message}`;
+  });
+});
+$("offline-test-submit").addEventListener("click", () => {
+  evaluateOfflineTest().catch((error) => {
+    $("offline-experiment-status").textContent = `Valutazione non riuscita: ${error.message}`;
+  });
+});
+$("model-package-export").addEventListener("click", () => {
+  const artifactId = $("model-package-artifact-select").value;
+  if (!artifactId) return;
+  $("model-package-status").textContent = "Preparazione pacchetto modello…";
+  window.open(`/api/model-packages/${encodeURIComponent(artifactId)}.zip`, "_blank");
+});
+$("model-package-reimport").addEventListener("click", () => {
+  reimportModelPackage().catch((error) => {
+    $("model-package-status").textContent = `Reimportazione non riuscita: ${error.message}`;
+  });
+});
+$("report-json-export").addEventListener("click", () => {
+  const runId = $("offline-run-select").value;
+  if (!runId) return;
+  window.open(window.MaintoraApi.exportReleaseReport(runId, "json"), "_blank");
+});
+$("report-html-export").addEventListener("click", () => {
+  const runId = $("offline-run-select").value;
+  if (!runId) return;
+  window.open(window.MaintoraApi.exportReleaseReport(runId, "html"), "_blank");
+});
 $("csv-import-form").addEventListener("submit", submitCsvImport);
 $("tabular-csv-import-form").addEventListener("submit", submitTabularCsvImport);
 $("rul-profile-form").addEventListener("submit", submitRulProfile);
@@ -2357,6 +2584,15 @@ refreshScenarioList()
   });
 refreshTabularDatasets().catch((error) => {
   $("training-status").textContent = `Impossibile caricare i dataset: ${error.message}`;
+});
+refreshOfflineCases().catch((error) => {
+  $("offline-cases-status").textContent = `Impossibile caricare il catalogo: ${error.message}`;
+});
+refreshOfflineExperiments().catch((error) => {
+  $("offline-experiment-status").textContent = `Impossibile caricare gli esperimenti: ${error.message}`;
+});
+refreshModelPackages().catch((error) => {
+  $("model-package-status").textContent = `Impossibile caricare i pacchetti modello: ${error.message}`;
 });
 refreshRulDatasets().catch((error) => {
   $("rul-profile-status").textContent =

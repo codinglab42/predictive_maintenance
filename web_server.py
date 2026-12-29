@@ -40,6 +40,25 @@ from src.application_services import (
     list_datasets,
     list_regression_runs,
 )
+from src.dataset_adapters import (
+    cancel_offline_import,
+    list_case_catalog,
+    load_offline_import_statuses,
+    prepare_offline_import,
+    publish_offline_import,
+)
+from src.rights_evidence import (
+    check_rights_action,
+    load_rights_evidence,
+    register_rights_evidence,
+)
+from src.offline_experiments import (
+    OfflineTestSetAlreadyConsumed,
+    evaluate_offline_test_set,
+    train_offline_experiment,
+)
+from src.model_packages import export_model_package, reimport_model_package
+from src.release_reports import export_release_report
 
 
 WEB_DIR = Path(__file__).resolve().parent / "web"
@@ -94,6 +113,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
         scenario_descriptors: list[dict[str, str]] | None = None,
         workspace_root: Path | None = None,
         scenario_lock: threading.Lock | None = None,
+        authorized_data_root: Path | None = None,
         **kwargs,
     ):
         self.payload = payload
@@ -104,6 +124,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.scenario_descriptors = scenario_descriptors
         self.workspace_root = workspace_root
         self.scenario_lock = scenario_lock
+        self.authorized_data_root = (
+            authorized_data_root
+            if authorized_data_root is not None
+            else Path("/mnt/shared/ai-devel/predictive-maintenance/raw")
+        )
         super().__init__(*args, **kwargs)
 
     def do_GET(self) -> None:
@@ -113,6 +138,51 @@ class DashboardHandler(BaseHTTPRequestHandler):
             "/app.js": ("app.js", "text/javascript; charset=utf-8"),
             "/style.css": ("style.css", "text/css; charset=utf-8"),
         }
+        if self.path.startswith("/api/reports/") and self.workspace_root is not None:
+            report_name = self.path.removeprefix("/api/reports/")
+            if "/" in report_name or "." not in report_name:
+                self.send_error(404)
+                return
+            run_id, report_format = report_name.rsplit(".", 1)
+            if not re.fullmatch(r"[0-9a-f]+", run_id):
+                self.send_error(404)
+                return
+            try:
+                payload, content_type = export_release_report(
+                    self.workspace_root,
+                    run_id,
+                    report_format,
+                )
+            except (ValueError, PermissionError, OSError) as error:
+                self._send_json(400, {"error": str(error)})
+                return
+            self.send_response(200)
+            self.send_header("Content-Type", f"{content_type}; charset=utf-8")
+            self.send_header("Content-Length", str(len(payload)))
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(payload)
+            return
+        if self.path.startswith("/api/model-packages/") and self.path.endswith(".zip") and self.workspace_root is not None:
+            artifact_id = self.path.removeprefix("/api/model-packages/").removesuffix(".zip")
+            if not re.fullmatch(r"[0-9a-f]+", artifact_id):
+                self.send_error(404)
+                return
+            try:
+                package_path = export_model_package(self.workspace_root, artifact_id)
+            except (ValueError, PermissionError, OSError) as error:
+                self._send_json(400, {"error": str(error)})
+                return
+            content = package_path.read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/zip")
+            self.send_header("Content-Length", str(len(content)))
+            self.send_header("Content-Disposition", f'attachment; filename="{artifact_id}.zip"')
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(content)
+            return
         if self.path.startswith("/api/batch-results/") and self.workspace_root is not None:
             parts = self.path.removeprefix("/api/batch-results/").split("/")
             if len(parts) != 2:
@@ -142,6 +212,49 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if self.path == "/api/datasets" and self.workspace_root is not None:
             datasets = list_datasets(self.workspace_root)
             content = json.dumps(datasets, allow_nan=False).encode("utf-8")
+            content_type = "application/json; charset=utf-8"
+        elif self.path == "/api/cases" and self.workspace_root is not None:
+            content = json.dumps(
+                list_case_catalog(self.workspace_root),
+                allow_nan=False,
+            ).encode("utf-8")
+            content_type = "application/json; charset=utf-8"
+        elif self.path == "/api/offline-imports" and self.workspace_root is not None:
+            content = json.dumps(
+                load_offline_import_statuses(self.workspace_root),
+                allow_nan=False,
+            ).encode("utf-8")
+            content_type = "application/json; charset=utf-8"
+        elif self.path == "/api/rights" and self.workspace_root is not None:
+            content = json.dumps(
+                load_rights_evidence(self.workspace_root),
+                allow_nan=False,
+            ).encode("utf-8")
+            content_type = "application/json; charset=utf-8"
+        elif self.path == "/api/offline-runs" and self.workspace_root is not None:
+            runs: list[dict[str, object]] = []
+            runs_root = self.workspace_root / "experiments"
+            if runs_root.exists():
+                for run_path in sorted(runs_root.iterdir()):
+                    if not run_path.is_dir():
+                        continue
+                    try:
+                        config = json.loads((run_path / "config.json").read_text(encoding="utf-8"))
+                        metrics = json.loads((run_path / "metrics.json").read_text(encoding="utf-8"))
+                    except (OSError, json.JSONDecodeError):
+                        continue
+                    if config.get("config_version") == "0.4.0":
+                        runs.append({
+                            "run_id": config["run_id"],
+                            "dataset_id": config.get("dataset_id"),
+                            "case_id": config.get("case_id"),
+                            "task": config.get("task"),
+                            "model": config.get("model"),
+                            "test_set_status": metrics.get("test_set_status"),
+                            "validation": metrics.get("validation"),
+                            "row_counts": metrics.get("row_counts"),
+                        })
+            content = json.dumps(runs, allow_nan=False).encode("utf-8")
             content_type = "application/json; charset=utf-8"
         elif self.path.startswith("/api/artifacts") and self.workspace_root is not None:
             query = parse_qs(urlparse(self.path).query)
@@ -219,6 +332,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
             "/api/artifacts/activate",
             "/api/artifacts/rollback",
             "/api/infer/batch",
+            "/api/import/offline/start",
+            "/api/import/offline/publish",
+            "/api/import/offline/cancel",
+            "/api/rights/evidence",
+            "/api/train/offline",
+            "/api/evaluate/offline-test",
+            "/api/models/reimport",
         }:
             self.send_error(404)
             return
@@ -231,6 +351,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
             "/api/evaluate/regression-test",
             "/api/artifacts/activate",
             "/api/artifacts/rollback",
+            "/api/import/offline/start",
+            "/api/import/offline/publish",
+            "/api/import/offline/cancel",
+            "/api/rights/evidence",
+            "/api/train/offline",
+            "/api/evaluate/offline-test",
         }:
             if self.headers.get("Transfer-Encoding") is not None:
                 self._send_json(400, {"error": "Chunked JSON uploads are not supported."})
@@ -255,7 +381,85 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._send_json(400, {"error": "JSON request must be an object."})
                 return
             try:
-                if self.path in {"/api/train/tabular", "/api/train/regression"}:
+                if self.path == "/api/train/offline":
+                    dataset_id = request_document.get("dataset_id")
+                    scenario_id = request_document.get("scenario_id")
+                    if not isinstance(dataset_id, str) or not dataset_id:
+                        raise ValueError("dataset_id is required")
+                    if not isinstance(scenario_id, str) or not scenario_id:
+                        raise ValueError("scenario_id is required")
+                    result = train_offline_experiment(
+                        self.workspace_root,
+                        dataset_id,
+                        scenario_id,
+                    )
+                    self._send_json(
+                        201,
+                        {
+                            "run_id": result.run_id,
+                            "artifact_id": result.artifact_id,
+                            "metrics": result.metrics,
+                            "manifest": result.manifest,
+                        },
+                    )
+                elif self.path == "/api/evaluate/offline-test":
+                    run_id = request_document.get("run_id")
+                    if not isinstance(run_id, str) or not run_id:
+                        raise ValueError("run_id is required")
+                    result = evaluate_offline_test_set(
+                        self.workspace_root,
+                        run_id,
+                        confirmed=request_document.get("confirm") is True,
+                    )
+                    self._send_json(
+                        200,
+                        {
+                            "run_id": result.run_id,
+                            "artifact_id": result.artifact_id,
+                            "metrics": result.metrics,
+                            "manifest": result.manifest,
+                        },
+                    )
+                elif self.path == "/api/import/offline/start":
+                    case_id = request_document.get("case_id")
+                    if not isinstance(case_id, str) or not case_id:
+                        raise ValueError("case_id is required")
+                    status = prepare_offline_import(
+                        self.workspace_root,
+                        authorized_root=self.authorized_data_root,
+                        case_id=case_id,
+                    )
+                    self._send_json(201, status)
+                elif self.path == "/api/import/offline/publish":
+                    import_id = request_document.get("import_id")
+                    if not isinstance(import_id, str) or not import_id:
+                        raise ValueError("import_id is required")
+                    status = publish_offline_import(
+                        self.workspace_root,
+                        import_id=import_id,
+                        confirm=request_document.get("confirm") is True,
+                    )
+                    self._send_json(200, status)
+                elif self.path == "/api/import/offline/cancel":
+                    import_id = request_document.get("import_id")
+                    if not isinstance(import_id, str) or not import_id:
+                        raise ValueError("import_id is required")
+                    status = cancel_offline_import(self.workspace_root, import_id)
+                    self._send_json(200, status)
+                elif self.path == "/api/rights/evidence":
+                    record = register_rights_evidence(
+                        self.workspace_root,
+                        case_id=str(request_document.get("case_id", "")),
+                        action=str(request_document.get("action", "")),
+                        status=str(request_document.get("status", "")),
+                        basis=str(request_document.get("basis", "")),
+                        conditions=str(request_document.get("conditions", "")),
+                        attribution=str(request_document.get("attribution", "")),
+                        source=str(request_document.get("source", "")),
+                        confirmation_reason=str(request_document.get("confirmation_reason", "")),
+                    )
+                    self._send_json(200, record)
+                elif self.path in {"/api/train/tabular", "/api/train/regression"}:
                     dataset_id = request_document.get("dataset_id")
                     scenario_id = request_document.get("scenario_id")
                     if not isinstance(dataset_id, str) or not dataset_id:
@@ -271,6 +475,23 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     )
                     if dataset is None:
                         raise ValueError("tabular dataset was not found")
+                    if dataset.manifest.get("manifest_version") == "0.4.0":
+                        dataset_type = str(dataset.manifest.get("dataset_type", ""))
+                        case_id = (
+                            "cmapss-fd001"
+                            if dataset_type == "cmapss_fd001"
+                            else "hydraulic"
+                        )
+                        rights = check_rights_action(
+                            self.workspace_root,
+                            case_id=case_id,
+                            action="train",
+                        )
+                        if not rights["allowed"]:
+                            raise PermissionError(
+                                f"training blocked: {rights['reason']} "
+                                f"(rights_evidence_status={rights['rights_evidence_status']})"
+                            )
                     if self.path == "/api/train/tabular":
                         result = train_tabular_gradient_boosting(
                             dataset.contract,
@@ -370,7 +591,52 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     self._send_json(200, reference)
             except TestSetAlreadyConsumed as error:
                 self._send_json(409, {"error": str(error)})
-            except (ValueError, RuntimeError, OSError) as error:
+            except OfflineTestSetAlreadyConsumed as error:
+                self._send_json(409, {"error": str(error)})
+            except (
+                ValueError,
+                RuntimeError,
+                OSError,
+                MemoryError,
+                OverflowError,
+                TimeoutError,
+                PermissionError,
+            ) as error:
+                self._send_json(400, {"error": str(error)})
+            return
+        if self.path == "/api/models/reimport":
+            if self.headers.get("Transfer-Encoding") is not None:
+                self._send_json(400, {"error": "Chunked package uploads are not supported."})
+                return
+            try:
+                content_length = int(self.headers.get("Content-Length", ""))
+            except ValueError:
+                self._send_json(400, {"error": "A valid Content-Length header is required."})
+                return
+            if content_length <= 0:
+                self._send_json(400, {"error": "The package upload is empty."})
+                return
+            if content_length > 512 * 1024 * 1024:
+                self._send_json(413, {"error": "Model package exceeds the 512 MiB limit."})
+                return
+            if self.headers.get_content_type() not in {"application/zip", "application/octet-stream"}:
+                self._send_json(415, {"error": "Content-Type must be application/zip."})
+                return
+            body = self.rfile.read(content_length)
+            try:
+                with TemporaryDirectory(prefix="maintora-model-upload-") as directory:
+                    package_path = Path(directory) / "package.zip"
+                    package_path.write_bytes(body)
+                    result = reimport_model_package(self.workspace_root, package_path)
+                self._send_json(201, result)
+            except (
+                ValueError,
+                RuntimeError,
+                OSError,
+                MemoryError,
+                TimeoutError,
+                PermissionError,
+            ) as error:
                 self._send_json(400, {"error": str(error)})
             return
         if self.path == "/api/infer/batch":
